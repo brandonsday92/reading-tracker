@@ -1,20 +1,21 @@
 import { useState, useEffect } from "react";
+import { lookupBooks } from "./bookSearch.mjs";
 
 // ─── BRAND TOKENS ─────────────────────────────────────────────────────────────
 const C = {
-  teal:       "#2C5F5D",
-  tealLight:  "#3A7A77",
-  gold:       "#C8A24D",
-  goldLight:  "#F0E6C8",
-  paper:      "#FAF8F2",
-  surface:    "#FFFFFF",
-  charcoal:   "#2B2B2B",
-  secondary:  "#6B6B6B",
-  sage:       "#6F9D74",
-  sageBg:     "#EEF5EE",
-  terra:      "#C7774A",
-  terraBg:    "#FAF0EA",
-  border:     "#E6E2D9",
+  teal: "var(--pace-teal, #2C5F5D)",
+  tealLight: "var(--pace-tealLight, #3A7A77)",
+  gold: "var(--pace-gold, #C8A24D)",
+  goldLight: "var(--pace-goldLight, #F0E6C8)",
+  paper: "var(--pace-paper, #FAF8F2)",
+  surface: "var(--pace-surface, #FFFFFF)",
+  charcoal: "var(--pace-charcoal, #2B2B2B)",
+  secondary: "var(--pace-secondary, #6B6B6B)",
+  sage: "var(--pace-sage, #6F9D74)",
+  sageBg: "var(--pace-sageBg, #EEF5EE)",
+  terra: "var(--pace-terra, #C7774A)",
+  terraBg: "var(--pace-terraBg, #FAF0EA)",
+  border: "var(--pace-border, #E6E2D9)",
   shadow:     "0 2px 12px rgba(44,95,93,0.08)",
   shadowMd:   "0 4px 20px rgba(44,95,93,0.12)",
 };
@@ -26,6 +27,11 @@ const T = {
 
 // ─── CSS ANIMATIONS ──────────────────────────────────────────────────────────
 const ANIM_CSS = `
+html[data-pace-dark="true"] { --pace-paper:#192827; --pace-surface:#233533; --pace-charcoal:#F4F0E7; --pace-secondary:#C3CDC7; --pace-teal:#78B4AB; --pace-border:#415552; --pace-gold:#DBB96A; --pace-goldLight:#3E392B; --pace-sage:#9AC79D; --pace-sageBg:#283F32; --pace-terra:#E8A17C; --pace-terraBg:#45312B; color-scheme:dark; }
+html,body,#root {background:var(--pace-paper,#FAF8F2)!important;color:var(--pace-charcoal,#2B2B2B)!important;}
+html[data-pace-dark="true"] button {color-scheme:dark;}
+button:focus-visible,input:focus-visible {outline:2px solid var(--pace-gold,#C8A24D)!important;outline-offset:3px;}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;}}
 @keyframes floatUp {
   0%   { opacity: 1; transform: translateY(0); }
   100% { opacity: 0; transform: translateY(-40px); }
@@ -60,7 +66,11 @@ if (typeof document !== "undefined") {
 }
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
-const TODAY = new Date(); TODAY.setHours(0,0,0,0);
+function getToday() {
+  const today = new Date();
+  today.setHours(0,0,0,0);
+  return today;
+}
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const DAYS   = ["Su","Mo","Tu","We","Th","Fr","Sa"];
 const SPINE_COLORS = [C.teal, "#4A7C6F", C.gold, "#7A6B4A", "#6F9D74", "#8B6B5D"];
@@ -77,7 +87,7 @@ function spineColorFor(bookId) {
 function dkey(d) {
   return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 }
-function tkey() { return dkey(TODAY); }
+function tkey() { return dkey(getToday()); }
 function parseDate(s) {
   const [y,m,d] = s.split("-").map(Number);
   const dt = new Date(y, m-1, d); dt.setHours(0,0,0,0); return dt;
@@ -87,6 +97,7 @@ function fmtShort(d) { return `${MONTHS[d.getMonth()].slice(0,3)} ${d.getDate()}
 function fmtFull(d)  { return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; }
 
 function buildReadingDays(preset, customSet, startDate, dueDate) {
+  if(!Number.isFinite(+startDate)||!Number.isFinite(+dueDate)||dueDate<startDate||dueDate-startDate>3660*86400000)return [];
   const days = []; const cur = new Date(startDate);
   while (cur <= dueDate) {
     const dow = cur.getDay(); let add = false;
@@ -100,74 +111,28 @@ function buildReadingDays(preset, customSet, startDate, dueDate) {
   return days;
 }
 
-function getAdaptiveGoal(book) {
-  // Use pages remaining BEFORE today's logging so today's goal stays
-  // fixed as you log — only recalculates tomorrow onward.
-  const todayLogged = book.dailyTotals[tkey()] || 0;
-  const leftBeforeToday = Math.max(0, book.totalPages - book.pagesRead + todayLogged);
-  if (leftBeforeToday === 0) return 0;
-  const futureDays = book.readingDays.filter(d => parseDate(d) > TODAY).length;
-  const isToday    = book.readingDays.includes(tkey());
-  const totalDays  = Math.max(1, futureDays + (isToday ? 1 : 0));
-  return Math.ceil(leftBeforeToday / totalDays);
-}
-
+function getAdaptiveGoal(book) { return dailyGoal(book); }
 function getScheduleStatus(book) {
-  const ag = getAdaptiveGoal(book);
-  if (ag === 0) return { label: "Final page reached", icon: "ahead", color: C.sage };
-  // A distinct state for a book whose finish date has already passed —
-  // "a little behind" undersells it, and the adaptive goal math alone
-  // (dividing everything left into "today") isn't a fair thing to show as-is.
-  if (parseDate(book.dueDate) < TODAY) return { label: "Past due", icon: "behind", color: C.terra };
-  if (ag < book.basePPD)   return { label: "Ahead of schedule", icon: "ahead",   color: C.sage  };
-  if (ag === book.basePPD) return { label: "On schedule",       icon: "ontrack", color: C.teal  };
-  return { label: "A little behind", icon: "behind", color: C.terra };
+  if(isFinished(book)) return {label:"Final page reached",icon:"ahead",color:C.sage};
+  if(book.paused) return {label:"Paused",icon:"ontrack",color:C.secondary};
+  if(book.dueDate<tkey()) return {label:"Past due",icon:"behind",color:C.terra};
+  const ag=dailyGoal(book);
+  if(!ag) return {label:"No reading days left",icon:"behind",color:C.terra};
+  if(ag<book.basePPD) return {label:"Ahead of schedule",icon:"ahead",color:C.sage};
+  if(ag===book.basePPD) return {label:"On schedule",icon:"ontrack",color:C.teal};
+  return {label:"A little behind",icon:"behind",color:C.terra};
 }
-
-function calcStreak(book) {
-  const rDays = book.readingDays;
-  const loggedDates = Object.keys(book.dailyTotals || {});
-
-  // Pages read strictly BEFORE a given date, counting logs on any calendar
-  // day (not just scheduled reading days), so backfilled or bonus-day
-  // entries aren't silently dropped from the reconstruction.
-  const pagesReadBefore = (dateKey) => {
-    let sum = book.startingPage || 0;
-    for (const d of loggedDates) if (d < dateKey) sum += book.dailyTotals[d] || 0;
-    return sum;
-  };
-
-  // Reconstruct what the adaptive goal actually was on each scheduled
-  // reading day, so the streak reflects the real plan as it adjusted —
-  // not a stale flat average from day one.
-  const dailyGoals = {};
-  rDays.forEach((d, idx) => {
-    const remaining = Math.max(0, book.totalPages - pagesReadBefore(d));
-    const daysLeftInclusive = rDays.length - idx;
-    dailyGoals[d] = remaining === 0 ? 0 : Math.ceil(remaining / Math.max(1, daysLeftInclusive));
-  });
-
-  // Walk backward from today, or from the completion date if the book is
-  // already finished — so finishing doesn't erase the streak that led to it.
-  const done = book.pagesRead >= book.totalPages;
-  const startPoint = done && book.completedDate ? parseDate(book.completedDate) : new Date(TODAY);
-  let s = 0;
-  const cur = new Date(startPoint);
-  for (let i = 0; i < 365; i++) {
-    const k = dkey(cur);
-    if (rDays.includes(k)) {
-      const goal = dailyGoals[k] ?? 0;
-      const got  = book.dailyTotals[k] || 0;
-      if (goal === 0 || got >= goal) s++;
-      else break;
-    }
-    cur.setDate(cur.getDate() - 1);
-  }
-  return s;
-}
+function calcStreak(book){return streaks(book).current;}
 
 // ─── LOCAL STORAGE ────────────────────────────────────────────────────────────
-const STORE = "pace_books_v1";
+const PREVIEW = globalThis.PACE_PREVIEW===true || new URLSearchParams(location.search).get('preview')==='1';
+let loadFailed=false;
+const STORE = PREVIEW ? 'pace_demo_books_v1' : 'pace_books_v1';
+function sampleBooks(){
+  const date=n=>{const d=getToday();d.setDate(d.getDate()+n);return dkey(d)};
+  const sample=(id,title,author,total,start,read,due,preset,logs)=>{const readingDays=buildReadingDays(preset,new Set(),parseDate(date(-6)),parseDate(date(due)));return reconcile({id,title,author,totalPages:total,startingPage:start,pagesRead:read,dueDate:date(due),readingDays,preset,basePPD:Math.ceil((total-start)/readingDays.length),dailyTotals:{},log:[]},logs.map(([n,pages])=>({date:date(n),pages,ts:'7:30 PM',mode:'pages',endPage:null})));};
+  return [sample('demo1','The Hobbit','J. R. R. Tolkien',310,84,100,9,'daily',[[-3,14],[-2,18],[-1,20],[0,4]]),sample('demo2','Atomic Habits','James Clear',320,62,90,12,'daily',[[-4,18],[-2,22],[-1,12]]),sample('demo3','The Little Prince','Antoine de Saint-Exupéry',96,40,96,1,'daily',[[-2,26],[-1,30]])];
+}
 
 // Normalize any date string to zero-padded YYYY-MM-DD.
 // Handles old format "2026-6-3" -> "2026-06-03" so books saved before the
@@ -179,10 +144,17 @@ function normDate(s) {
 }
 
 function migrateBook(b) {
+  // The earlier edit panel could change startingPage without changing pagesRead.
+  // Preserve visible progress and every history entry when repairing that mismatch.
+  const logged=(b.log||[]).reduce((sum,e)=>sum+e.pages,0);
+  const inferredStart=b.pagesRead-logged;
+  const startingPage=Number.isInteger(inferredStart)&&inferredStart>=0&&inferredStart<b.totalPages?inferredStart:(b.startingPage||0);
   return {
     ...b,
+    startingPage,
     dueDate:     normDate(b.dueDate),
-    readingDays: (b.readingDays || []).map(normDate),
+    completedDate: normDate(b.completedDate),
+    readingDays: (b.readingDays || []).map(normDate).sort(),
     // Also normalize keys in dailyTotals
     dailyTotals: Object.fromEntries(
       Object.entries(b.dailyTotals || {}).map(([k, v]) => [normDate(k), v])
@@ -193,11 +165,12 @@ function migrateBook(b) {
 
 function loadBooks() {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORE)) || [];
+    const saved=localStorage.getItem(STORE);
+    const raw=saved?JSON.parse(saved):PREVIEW?sampleBooks():[];
     return raw.map(migrateBook);
-  } catch { return []; }
+  } catch { loadFailed=true; return []; }
 }
-function saveBooks(b) { try { localStorage.setItem(STORE, JSON.stringify(b)); } catch {} }
+function saveBooks(b) { if(loadFailed)return false;try { localStorage.setItem(STORE, JSON.stringify(b));return true; } catch { return false; } }
 
 // Everything lives only in this browser's localStorage — no account, no cloud.
 // These two give people a manual safety net: a JSON file they can keep, and
@@ -222,11 +195,21 @@ function importBooksFromFile(file, callback) {
       const parsed = JSON.parse(e.target.result);
       const raw = Array.isArray(parsed?.books) ? parsed.books : (Array.isArray(parsed) ? parsed : null);
       if (!raw) throw new Error("bad format");
-      callback(raw.map(migrateBook));
+      const migrated=raw.map(migrateBook);
+      const validDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&dkey(parseDate(d))===d;
+      const ids=new Set();
+      for(const b of migrated){
+        if(typeof b.id!=='string'||!b.id||ids.has(b.id)||typeof b.title!=='string'||!b.title.trim()||!Number.isInteger(b.totalPages)||b.totalPages<1||!Number.isInteger(b.pagesRead)||b.pagesRead<0||b.pagesRead>b.totalPages||!Number.isInteger(b.startingPage||0)||(b.startingPage||0)<0||!validDate(b.dueDate)||!Array.isArray(b.readingDays)||!b.readingDays.every(validDate)||new Set(b.readingDays).size!==b.readingDays.length||!Number.isInteger(b.basePPD)||b.basePPD<0||!Array.isArray(b.log)||!b.log.every(e=>validDate(e.date)&&Number.isInteger(e.pages)&&e.pages>0)||!Object.entries(b.dailyTotals).every(([d,n])=>validDate(d)&&Number.isInteger(n)&&n>=0)||b.completedDate&&!validDate(b.completedDate))throw Error('bad book');
+        ids.add(b.id);
+        const normalized=reconcile(b);
+        if(normalized.pagesRead!==b.pagesRead||Object.entries(normalized.dailyTotals).some(([d,n])=>b.dailyTotals[d]!==n)||Object.entries(b.dailyTotals).some(([d,n])=>n!==(normalized.dailyTotals[d]||0)))throw Error('inconsistent history');
+      }
+      callback(migrated);
     } catch {
       callback(null); // signals failure to the caller
     }
   };
+  reader.onerror=()=>callback(null);
   reader.readAsText(file);
 }
 
@@ -353,7 +336,7 @@ function TopBar({ title, onBack, rightAction }) {
   return (
     <div style={{ display:"flex", alignItems:"center", padding:"18px 20px 0", gap:12 }}>
       {onBack && (
-        <button onClick={onBack} aria-label="Go back" style={{ background:"none", border:"none", cursor:"pointer", padding:"6px 8px 6px 0", color:C.secondary, lineHeight:1, display:"flex", alignItems:"center" }}>
+        <button onClick={onBack} aria-label="Go back" style={{ background:"none", border:"none", cursor:"pointer", padding:"10px 12px 10px 0", color:C.secondary, lineHeight:1, display:"flex", alignItems:"center" }}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={C.secondary} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M15 18l-6-6 6-6"/>
           </svg>
@@ -384,7 +367,7 @@ function BtnPrimary({ onClick, children, style={} }) {
   return (
     <button onClick={onClick} style={{
       width:"100%", padding:"15px", fontSize:15, fontWeight:600, fontFamily:T.body,
-      background:C.teal, color:"#fff", border:"none", borderRadius:16, cursor:"pointer",
+      background:"#2C5F5D", color:"#fff", border:"none", borderRadius:16, cursor:"pointer",
       boxShadow:C.shadow, marginTop:6, letterSpacing:".01em", ...style
     }}>{children}</button>
   );
@@ -419,7 +402,7 @@ function Divider() {
 function AppModal({ message, confirmLabel="OK", cancelLabel=null, onConfirm, onCancel }) {
   if (!message) return null;
   return (
-    <div style={{
+    <div role="dialog" aria-modal="true" aria-label="Pace message" style={{
       position:"fixed", top:0, bottom:0, left:"50%", transform:"translateX(-50%)",
       width:"100%", maxWidth:480,
       background:"rgba(43,43,43,0.45)",
@@ -441,7 +424,7 @@ function AppModal({ message, confirmLabel="OK", cancelLabel=null, onConfirm, onC
           )}
           <button onClick={onConfirm} style={{
             flex:1, padding:"12px", fontSize:14, fontWeight:600, fontFamily:T.body,
-            background:C.teal, color:"#fff", border:"none", borderRadius:14, cursor:"pointer",
+            background:"#2C5F5D", color:"#fff", border:"none", borderRadius:14, cursor:"pointer",
           }}>{confirmLabel}</button>
         </div>
       </div>
@@ -454,7 +437,7 @@ function MiniCalendar({ calState, onShift, selectedTime, onSelect, readingSet, d
   const { y, m } = calState;
   const firstDay = new Date(y, m, 1).getDay();
   const daysInMonth = new Date(y, m+1, 0).getDate();
-  const todayTime = TODAY.getTime();
+  const todayTime = getToday().getTime();
 
   return (
     <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:16, padding:16, marginBottom:16 }}>
@@ -464,25 +447,25 @@ function MiniCalendar({ calState, onShift, selectedTime, onSelect, readingSet, d
         <button onClick={() => onShift(1)} style={{ background:"none", border:`1px solid ${C.border}`, borderRadius:10, padding:"5px 11px", color:C.secondary, cursor:"pointer", fontSize:15 }}>›</button>
       </div>
       <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:3 }}>
-        {DAYS.map(l => <div key={l} style={{ fontSize:10, color:C.border, textAlign:"center", paddingBottom:6, fontWeight:600, letterSpacing:".04em" }}>{l}</div>)}
+        {DAYS.map(l => <div key={l} style={{ fontSize:10, color:C.secondary, textAlign:"center", paddingBottom:6, fontWeight:600, letterSpacing:".04em" }}>{l}</div>)}
         {Array(firstDay).fill(null).map((_,i) => <div key={`e${i}`} />)}
         {Array(daysInMonth).fill(null).map((_,i) => {
           const d = i+1, dt = new Date(y,m,d), t = dt.getTime();
-          const isPast      = dt < TODAY;
+          const isPast      = dt < getToday();
           const beyondDue   = dueTime && t > dueTime;
           const isSel       = mode === "due" ? selectedTime && t === selectedTime : readingSet && readingSet.has(t);
           const isToday     = t === todayTime;
           const disabled    = isPast || beyondDue;
           return (
-            <div key={d} onClick={() => !disabled && onSelect(t, dt)} style={{
-              aspectRatio:"1", display:"flex", alignItems:"center", justifyContent:"center",
+            <button key={d} disabled={!!disabled} aria-pressed={!!isSel} aria-label={fmtFull(dt)} onClick={() => onSelect(t, dt)} style={{
+              aspectRatio:"1", minHeight:36, display:"flex", alignItems:"center", justifyContent:"center",
               fontSize:13, borderRadius: isSel && mode==="due" ? "50%" : 8,
-              background: isSel ? C.teal : "transparent",
+              background: isSel ? "#2C5F5D" : "transparent",
               border: isToday && !isSel ? `1.5px solid ${C.teal}` : "1.5px solid transparent",
               color: disabled ? C.border : isSel ? "#fff" : C.charcoal,
               cursor: disabled ? "default" : "pointer",
               fontWeight: isToday ? 600 : 400,
-            }}>{d}</div>
+            }}>{d}</button>
           );
         })}
       </div>
@@ -491,400 +474,174 @@ function MiniCalendar({ calState, onShift, selectedTime, onSelect, readingSet, d
 }
 
 // ─── SHELF SCREEN ─────────────────────────────────────────────────────────────
-function Shelf({ books, onOpen, onAdd }) {
-  const todayBooks = books.filter(b => b.pagesRead < b.totalPages && b.readingDays.includes(tkey()));
-  const otherBooks = books.filter(b => !todayBooks.includes(b));
-
-  return (
-    <div style={{ minHeight:"100vh", background:C.paper }}>
-      {/* Header */}
-      <div style={{ padding:"24px 20px 0", display:"flex", alignItems:"flex-start", justifyContent:"space-between" }}>
-        <div style={{ display:"flex", alignItems:"center", gap:10 }}>
-          <IconLogo size={28} />
-          <span style={{ fontFamily:T.heading, fontSize:28, fontWeight:500, color:C.charcoal, letterSpacing:"-.01em" }}>Pace</span>
-        </div>
-        <button onClick={onAdd} style={{
-          display:"flex", alignItems:"center", gap:7,
-          background:C.teal, color:"#fff", border:"none", borderRadius:20,
-          padding:"9px 18px", fontSize:13, fontWeight:600, fontFamily:T.body, cursor:"pointer", boxShadow:C.shadow
-        }}><IconAdd size={16} color="#fff" /> Add book</button>
-      </div>
-
-      <div style={{ padding:"20px 20px 80px" }}>
-        {books.length === 0 ? (
-          <div style={{ textAlign:"center", padding:"4rem 1rem" }}>
-            <IconLogo size={48} />
-            <div style={{ fontFamily:T.heading, fontSize:26, color:C.charcoal, marginTop:20, marginBottom:8 }}>
-              Your next story is waiting.
-            </div>
-            <div style={{ fontFamily:T.body, fontSize:14, color:C.secondary, marginBottom:28, lineHeight:1.6 }}>
-              Add a book and Pace will figure out<br/>how many pages to read each day.
-            </div>
-            <BtnPrimary onClick={onAdd} style={{ borderRadius:20 }}>Start your first book</BtnPrimary>
-          </div>
-        ) : (
-          <>
-            {todayBooks.length > 0 && (
-              <>
-                <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".08em", marginBottom:12, display:"flex", alignItems:"center", gap:7 }}>
-                  <IconHome size={14} color={C.secondary} /> Today's reading
-                </div>
-                {todayBooks.map((b, i) => <BookCard key={b.id} book={b} onClick={() => onOpen(b.id)} colorIdx={books.indexOf(b)} />)}
-              </>
-            )}
-            {otherBooks.length > 0 && (
-              <>
-                <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".08em", margin:"20px 0 12px", display:"flex", alignItems:"center", gap:7 }}>
-                  <IconShelf size={14} color={C.secondary} />
-                  {todayBooks.length > 0 ? "Other books" : "Your books"}
-                </div>
-                {otherBooks.map(b => <BookCard key={b.id} book={b} onClick={() => onOpen(b.id)} colorIdx={books.indexOf(b)} />)}
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
+function dailyGoal(book, date=tkey()) {
+  const days = book.readingDays.filter(d=>d>=date);
+  if (!days.length) return 0;
+  const before = book.pagesRead-Object.entries(book.dailyTotals||{}).reduce((s,[d,n])=>s+(d>=date?n:0),0);
+  return Math.ceil(Math.max(0,book.totalPages-before)/days.length);
 }
-
-function BookCard({ book, onClick, colorIdx }) {
-  const pct    = Math.round((book.pagesRead / book.totalPages) * 100);
-  const ag     = getAdaptiveGoal(book);
-  const status = getScheduleStatus(book);
-  const done   = book.pagesRead >= book.totalPages;
-  const spineC = spineColorFor(book.id);
-  const due    = parseDate(book.dueDate);
-
-  return (
-    <Card onClick={onClick} style={{ padding:0, overflow:"hidden" }}>
-      <div style={{ display:"flex" }}>
-        {/* Always show thin color spine */}
-        <div style={{ width:5, background:spineC, flexShrink:0 }} />
-
-        <div style={{ flex:1, padding:"16px 16px 14px 16px" }}>
-          {/* Title row with optional thumbnail */}
-          <div style={{ display:"flex", alignItems:"flex-start", gap:12, marginBottom:2 }}>
-            {book.coverUrl && (
-              <img
-                src={book.coverUrl} alt={`${book.title} cover`}
-                style={{ width:44, height:64, objectFit:"cover", borderRadius:6,
-                  border:`1px solid ${C.border}`, flexShrink:0, boxShadow:"0 1px 6px rgba(0,0,0,0.10)" }}
-              />
-            )}
-            <div style={{ flex:1, minWidth:0 }}>
-              <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:2 }}>
-                <div style={{ fontFamily:T.heading, fontSize:19, color:C.charcoal, fontWeight:500, flex:1, marginRight:10, lineHeight:1.2 }}>{book.title}</div>
-                <BookmarkProgress pct={pct} size={22} />
-              </div>
-              {book.author && <div style={{ fontFamily:T.body, fontSize:12, color:C.secondary, marginBottom:6 }}>{book.author}</div>}
-              {!done && (
-                <div style={{ display:"flex", alignItems:"baseline", gap:6, marginBottom:6 }}>
-                  <span style={{ fontFamily:T.body, fontSize:26, fontWeight:600, color:C.teal, lineHeight:1 }}>{ag}</span>
-                  <span style={{ fontFamily:T.body, fontSize:13, color:C.secondary }}>pages today</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginTop: book.coverUrl ? 8 : 0 }}>
-            <span style={{ fontFamily:T.body, fontSize:12, color:status.color, display:"flex", alignItems:"center", gap:5 }}>
-              {done || status.icon === "ahead"   ? <IconStatusAhead size={16} />   : null}
-              {status.icon === "ontrack"         ? <IconStatusOnTrack size={16} /> : null}
-              {status.icon === "behind"          ? <IconStatusBehind size={16} />  : null}
-              {done ? "Final page reached" : status.label}
-            </span>
-            <span style={{ fontFamily:T.body, fontSize:12, color:C.secondary }}>Due {fmtShort(due)}</span>
-          </div>
-          {/* Progress bar */}
-          <div style={{ height:3, background:C.border, borderRadius:2, marginTop:10, overflow:"hidden" }}>
-            <div style={{ height:"100%", width:`${pct}%`, background:spineC, borderRadius:2, transition:"width .5s" }} />
-          </div>
-          <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, marginTop:4, textAlign:"right" }}>{pct}% complete</div>
-        </div>
-      </div>
-    </Card>
-  );
+function isFinished(b) { return b.pagesRead>=b.totalPages; }
+function todayRemaining(b) { return isFinished(b)||b.paused||!b.readingDays.includes(tkey())?0:Math.max(0,Math.min(b.totalPages-b.pagesRead,dailyGoal(b)-(b.dailyTotals[tkey()]||0))); }
+function historicalGoal(b,d) { return b.goalHistory?.[d] ?? dailyGoal(b,d); }
+function streaks(b) {
+  let current=0,best=0;
+  const end=isFinished(b)&&b.completedDate?b.completedDate:tkey();
+  for(const d of b.readingDays.filter(x=>x<=end)) {
+    const target=historicalGoal(b,d), got=b.dailyTotals[d]||0;
+    if(target>0 && got>=target) {current++;best=Math.max(best,current);}
+    else if(d!==tkey()) current=0;
+  }
+  return {current,best};
 }
-
-// ─── ADD BOOK SCREEN ──────────────────────────────────────────────────────────
-function AddBook({ onSave, onBack }) {
-  const [title,        setTitle]        = useState("");
-  const [pages,        setPages]        = useState("");
-  const [author,       setAuthor]       = useState("");
-  const [coverUrl,     setCoverUrl]     = useState(null);
-  const [alreadyRead,  setAlreadyRead]  = useState("");
-  const [dueDate,      setDueDate]      = useState(null);
-  const [dueCal,       setDueCal]       = useState({ y:TODAY.getFullYear(), m:TODAY.getMonth() });
-  const [readCal,      setReadCal]      = useState({ y:TODAY.getFullYear(), m:TODAY.getMonth() });
-  const [preset,       setPreset]       = useState(null);
-  const [customDays,   setCustomDays]   = useState(new Set());
-  const [query,        setQuery]        = useState("");
-  const [results,      setResults]      = useState([]);
-  const [searching,    setSearching]    = useState(false);
-  const [showResults,  setShowResults]  = useState(false);
-  const [searchTimer,  setSearchTimer]  = useState(null);
-  const [bookSelected, setBookSelected] = useState(false); // true once user picks from search
-  const [manualMode,   setManualMode]   = useState(false); // true if user opts for manual entry
-  const [searchDone,   setSearchDone]   = useState(false); // true once a search has completed
-  const [modalMsg,     setModalMsg]     = useState(null);  // replaces alert() for validation messages
-
-  const shiftDue  = d => setDueCal(c  => { let m=c.m+d,y=c.y; if(m>11){m=0;y++} if(m<0){m=11;y--} return {y,m}; });
-  const shiftRead = d => setReadCal(c => { let m=c.m+d,y=c.y; if(m>11){m=0;y++} if(m<0){m=11;y--} return {y,m}; });
-  const toggleDay = t => setCustomDays(p => { const s=new Set(p); s.has(t)?s.delete(t):s.add(t); return s; });
-
-  const handleQueryChange = (val) => {
-    setQuery(val);
-    setBookSelected(false);
-    setSearchDone(false);
-    setCoverUrl(null); setAuthor(""); setTitle(""); setPages(""); setAlreadyRead("");
-    if (searchTimer) clearTimeout(searchTimer);
-    if (val.trim().length < 2) { setResults([]); setShowResults(false); return; }
-    const timer = setTimeout(() => searchBooks(val), 500);
-    setSearchTimer(timer);
-  };
-
-  const searchBooks = async (q) => {
-    setSearching(true);
-    setShowResults(true);
-    try {
-      const url = `https://openlibrary.org/search.json?title=${encodeURIComponent(q)}&fields=title,author_name,number_of_pages_median,cover_i,key&limit=6`;
-      const res  = await fetch(url);
-      const data = await res.json();
-      const filtered = (data.docs || [])
-        .filter(b => b.number_of_pages_median && b.number_of_pages_median > 10)
-        .slice(0, 6);
-      setResults(filtered);
-    } catch {
-      setResults([]);
-    }
-    setSearching(false);
-    setSearchDone(true);
-  };
-
-  const selectBook = (book) => {
-    const t = book.title || "";
-    const a = (book.author_name || [])[0] || "";
-    const p = book.number_of_pages_median || "";
-    const cover = book.cover_i ? `https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg` : null;
-    setTitle(t); setAuthor(a); setPages(String(p)); setCoverUrl(cover);
-    setBookSelected(true); setShowResults(false); setResults([]);
-    setManualMode(false);
-  };
-
-  const clearSearch = () => {
-    setQuery(""); setTitle(""); setAuthor(""); setPages(""); setCoverUrl(null);
-    setResults([]); setShowResults(false); setBookSelected(false);
-    setManualMode(false); setSearchDone(false); setAlreadyRead("");
-  };
-
-  const handleSave = () => {
-    const p  = parseInt(pages);
-    const ar = parseInt(alreadyRead) || 0;
-    if (!title.trim())                         return setModalMsg("Please enter a book title.");
-    if (!p || p < 1)                           return setModalMsg("Please enter the total number of pages.");
-    if (ar < 0 || ar >= p)                     return setModalMsg("Pages already read must be less than the total.");
-    if (!dueDate)                              return setModalMsg("Please choose a finish date.");
-    if (!preset)                               return setModalMsg("Please choose your reading days.");
-    if (preset==="custom" && !customDays.size)  return setModalMsg("Please select at least one day.");
-    const rdays = buildReadingDays(preset, customDays, TODAY, dueDate);
-    if (!rdays.length) return setModalMsg("No reading days found — try adjusting your schedule.");
-    onSave({
-      title: title.trim()||"Untitled",
-      author,
-      coverUrl,
-      totalPages: p,
-      startingPage: ar,
-      dueDate: dkey(dueDate),
-      readingDays: rdays,
-      basePPD: Math.ceil((p - ar) / rdays.length),
-      preset, // stored so an overdue book's schedule can be regenerated if the due date is later changed
-    });
-  };
-
-  const presets = [
-    { key:"daily",    label:"Every day"  },
-    { key:"weekdays", label:"Weekdays"   },
-    { key:"weekends", label:"Weekends"   },
-    { key:"custom",   label:"Custom days"},
-  ];
-
-  // Show the plan fields once a book is confirmed (selected or manual)
-  const showPlanFields = bookSelected || manualMode;
-
-  return (
-    <div style={{ minHeight:"100vh", background:C.paper }}>
-      <TopBar title="New book" onBack={onBack} />
-      <div style={{ padding:"20px 20px 80px" }}>
-        <p style={{ fontFamily:T.heading, fontSize:17, color:C.secondary, marginBottom:24, fontStyle:"italic" }}>
-          Tell us about your book and we'll handle the math.
-        </p>
-
-        {/* ── SEARCH STATE ── */}
-        {!bookSelected && !manualMode && (
-          <>
-            <Label>Search for your book</Label>
-            <div style={{ position:"relative" }}>
-              <PaceInput
-                type="text" value={query}
-                onChange={e => handleQueryChange(e.target.value)}
-                placeholder="Type a title to search..."
-                style={{ marginBottom:0, paddingRight: query ? 40 : 15 }}
-              />
-              {query.length > 0 && (
-                <button onClick={clearSearch} aria-label="Clear search" style={{
-                  position:"absolute", right:12, top:"50%", transform:"translateY(-50%)",
-                  background:"none", border:"none", cursor:"pointer", color:C.secondary,
-                  fontSize:20, lineHeight:1, padding:2
-                }}>×</button>
-              )}
-            </div>
-
-            {/* Results dropdown */}
-            {showResults && (
-              <div style={{
-                background:C.surface, border:`1px solid ${C.border}`, borderRadius:14,
-                boxShadow:C.shadowMd, marginTop:4, overflow:"hidden"
-              }}>
-                {searching ? (
-                  <div style={{ padding:"16px 18px", fontFamily:T.heading, fontSize:15, color:C.secondary, fontStyle:"italic" }}>
-                    Searching...
-                  </div>
-                ) : results.map((b, i) => {
-                  const cover = b.cover_i ? `https://covers.openlibrary.org/b/id/${b.cover_i}-S.jpg` : null;
-                  const auth  = (b.author_name || [])[0] || "";
-                  return (
-                    <div key={i} onClick={() => selectBook(b)} style={{
-                      display:"flex", alignItems:"center", gap:12, padding:"12px 16px",
-                      borderBottom: i < results.length-1 ? `1px solid ${C.border}` : "none",
-                      cursor:"pointer",
-                    }}
-                      onMouseEnter={e => e.currentTarget.style.background = C.paper}
-                      onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                    >
-                      {cover
-                        ? <img src={cover} alt={`${b.title} cover`} style={{ width:36, height:52, objectFit:"cover", borderRadius:4, flexShrink:0, border:`1px solid ${C.border}` }} />
-                        : <div style={{ width:36, height:52, borderRadius:4, background:C.border, flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center" }}>
-                            <IconLogo size={18} />
-                          </div>
-                      }
-                      <div style={{ flex:1, minWidth:0 }}>
-                        <div style={{ fontFamily:T.body, fontSize:14, fontWeight:500, color:C.charcoal, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{b.title}</div>
-                        {auth && <div style={{ fontFamily:T.body, fontSize:12, color:C.secondary, marginTop:2 }}>{auth}</div>}
-                        {b.number_of_pages_median && <div style={{ fontFamily:T.body, fontSize:11, color:C.teal, marginTop:2 }}>{b.number_of_pages_median} pages</div>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* "My book isn't here" — show after a search completes */}
-            {searchDone && !searching && (
-              <div style={{ marginTop:12, textAlign:"center" }}>
-                {results.length === 0 && (
-                  <p style={{ fontFamily:T.heading, fontSize:14, color:C.secondary, fontStyle:"italic", marginBottom:10 }}>
-                    No results found.
-                  </p>
-                )}
-                <button onClick={() => setManualMode(true)} style={{
-                  background:"none", border:"none", cursor:"pointer",
-                  fontFamily:T.body, fontSize:13, color:C.teal,
-                  textDecoration:"underline", textDecorationColor: C.border, textUnderlineOffset:3,
-                  padding:"4px 0"
-                }}>My book isn't here — add it manually</button>
-              </div>
-            )}
-          </>
-        )}
-
-        {/* ── SELECTED BOOK CARD ── */}
-        {bookSelected && (
-          <div style={{ display:"flex", alignItems:"center", gap:14, background:C.goldLight, border:`1px solid ${C.gold}`, borderRadius:14, padding:"14px 16px", marginBottom:20 }}>
-            {coverUrl
-              ? <img src={coverUrl} alt={`${title} cover`} style={{ width:44, height:64, objectFit:"cover", borderRadius:6, border:`1px solid ${C.gold}`, flexShrink:0 }} />
-              : <div style={{ width:44, height:64, borderRadius:6, background:C.goldLight, border:`1px solid ${C.gold}`, flexShrink:0, display:"flex", alignItems:"center", justifyContent:"center" }}><IconLogo size={24} /></div>
-            }
-            <div style={{ flex:1, minWidth:0 }}>
-              <div style={{ fontFamily:T.body, fontSize:14, fontWeight:600, color:C.charcoal, marginBottom:2 }}>{title}</div>
-              {author && <div style={{ fontFamily:T.body, fontSize:12, color:C.secondary, marginBottom:4 }}>{author}</div>}
-              <div style={{ fontFamily:T.body, fontSize:12, color:C.teal }}>{pages} pages · Open Library</div>
-            </div>
-            <button onClick={clearSearch} aria-label="Clear selected book" style={{ background:"none", border:"none", cursor:"pointer", color:C.secondary, fontSize:20, padding:4, flexShrink:0, lineHeight:1 }}>×</button>
-          </div>
-        )}
-
-        {/* ── MANUAL ENTRY ── */}
-        {manualMode && (
-          <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:16, padding:"16px 16px 4px", marginBottom:20 }}>
-            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14 }}>
-              <span style={{ fontFamily:T.body, fontSize:13, fontWeight:500, color:C.charcoal }}>Enter book details</span>
-              <button onClick={clearSearch} aria-label="Cancel manual entry" style={{ background:"none", border:"none", cursor:"pointer", color:C.secondary, fontSize:18, padding:2, lineHeight:1 }}>×</button>
-            </div>
-            <Label>Book title</Label>
-            <PaceInput type="text" value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. The Remains of the Day" />
-            <Label>Total pages</Label>
-            <PaceInput type="number" value={pages} onChange={e=>setPages(e.target.value)} placeholder="e.g. 258" min="1" />
-            <Label>Pages already read <span style={{fontWeight:400,textTransform:"none",fontSize:11,color:C.border}}>(optional)</span></Label>
-            <PaceInput type="number" value={alreadyRead} onChange={e=>setAlreadyRead(e.target.value)} placeholder="e.g. 0" min="0" />
-          </div>
-        )}
-
-        {/* ── PAGES ALREADY READ (shown after search selection too) ── */}
-        {bookSelected && (
-          <>
-            <Label>Pages already read <span style={{fontWeight:400,textTransform:"none",fontSize:11,color:C.border}}>(optional)</span></Label>
-            <PaceInput type="number" value={alreadyRead} onChange={e=>setAlreadyRead(e.target.value)} placeholder="e.g. 0" min="0" />
-          </>
-        )}
-
-        <Label>Finish by</Label>
-        <MiniCalendar calState={dueCal} onShift={shiftDue}
-          selectedTime={dueDate ? dueDate.getTime() : null}
-          onSelect={(_,dt) => {
-            setDueDate(dt);
-            // Drop any previously-picked custom days that now fall after the
-            // new due date, so "X days selected" always matches what's
-            // actually used to calculate the plan.
-            setCustomDays(prev => new Set([...prev].filter(t => t <= dt.getTime())));
-          }} mode="due" />
-        {dueDate && (
-          <div style={{ display:"inline-flex", alignItems:"center", gap:8, background:C.goldLight, border:`1px solid ${C.gold}`, borderRadius:10, padding:"7px 14px", fontSize:13, color:C.charcoal, marginBottom:16, fontFamily:T.body }}>
-            📅 {fmtFull(dueDate)}
-          </div>
-        )}
-
-        <Label>Which days will you read?</Label>
-        <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginBottom:16 }}>
-          {presets.map(p => (
-            <div key={p.key} onClick={() => setPreset(p.key)} style={{
-              padding:"9px 16px", border:`1.5px solid ${preset===p.key ? C.teal : C.border}`,
-              borderRadius:20, fontSize:13, cursor:"pointer", fontFamily:T.body,
-              background: preset===p.key ? C.teal : C.surface,
-              color: preset===p.key ? "#fff" : C.charcoal,
-              boxShadow: preset===p.key ? C.shadow : "none",
-              transition:"all .15s",
-            }}>{p.label}</div>
-          ))}
-        </div>
-
-        {preset === "custom" && (
-          <>
-            <MiniCalendar calState={readCal} onShift={shiftRead} readingSet={customDays}
-              onSelect={t => toggleDay(t)} dueTime={dueDate ? dueDate.getTime() : null} mode="custom" />
-            <p style={{ fontSize:12, color:C.secondary, marginBottom:16, marginTop:-10, fontFamily:T.body }}>{customDays.size} days selected</p>
-          </>
-        )}
-
-        <BtnPrimary onClick={handleSave}>See my reading plan →</BtnPrimary>
-        <BtnSecondary onClick={onBack} style={{ marginTop:10 }}>Cancel</BtnSecondary>
-      </div>
-      <AppModal message={modalMsg} onConfirm={() => setModalMsg(null)} />
-    </div>
-  );
+function reconcile(b, log=b.log, startingPage=b.startingPage||0, totalPages=b.totalPages) {
+  const dailyTotals={}; let pagesRead=startingPage, completedDate;
+  for(const e of [...log].sort((a,b)=>a.date.localeCompare(b.date))) {
+    dailyTotals[e.date]=(dailyTotals[e.date]||0)+e.pages;
+    pagesRead+=e.pages;
+    if(pagesRead>=totalPages&&!completedDate) completedDate=e.date;
+  }
+  return {...b,log,startingPage,totalPages,pagesRead,dailyTotals,completedDate};
 }
+function makePlan(b, due, preset, selected) {
+  const today=tkey();
+  const past=b.readingDays.filter(d=>d<today);
+  const goalHistory={...b.goalHistory};
+  past.forEach(d=>{if(goalHistory[d]==null) goalHistory[d]=dailyGoal(b,d)});
+  const future=buildReadingDays(preset,new Set(selected.map(d=>parseDate(d).getTime())),getToday(),parseDate(due));
+  if(!future.length) return null;
+  return {...b,dueDate:due,preset,readingDays:[...past,...future],goalHistory,paused:false,basePPD:Math.ceil((b.totalPages-b.pagesRead+(b.dailyTotals[today]||0))/future.length)};
+}
+const small={fontFamily:T.body,fontSize:12,color:C.secondary,lineHeight:1.5};
+const heading={fontFamily:T.heading,fontWeight:500,fontSize:26,color:C.charcoal};
+const section={fontFamily:T.body,fontSize:11,letterSpacing:'.07em',textTransform:'uppercase',color:C.secondary,margin:'22px 0 10px'};
+const shell={minHeight:'100vh',background:C.paper,paddingBottom:90};
+const body={padding:'20px 20px 0'};
+const linkStyle={background:'transparent',border:0,color:C.teal,fontFamily:T.body,fontSize:13,padding:'10px 0',cursor:'pointer'};
+function Field({label,children}) {return <label style={{display:'block',...small,marginBottom:10}}><span style={{display:'block',...section,margin:'0 0 6px'}}>{label}</span>{children}</label>}
+function Chips({options,value,onChange}) {return <div style={{display:'flex',flexWrap:'wrap',gap:8,marginBottom:16}}>{options.map(([k,l])=><button key={k} aria-pressed={k===value} onClick={()=>onChange(k)} style={{border:`1px solid ${k===value?C.teal:C.border}`,background:k===value?"#2C5F5D":C.surface,color:k===value?'white':C.charcoal,borderRadius:20,padding:'11px 15px',cursor:'pointer',fontFamily:T.body,fontSize:13}}>{l}</button>)}</div>}
+const PRESETS=[['daily','Every day'],['weekdays','Weekdays'],['weekends','Weekends'],['custom','Custom days']];
+function ScheduleFields({due,setDue,preset,setPreset,selected,setSelected}) {
+  const [cal,setCal]=useState(()=>({y:getToday().getFullYear(),m:getToday().getMonth()}));
+  return <><Field label="Finish by"><PaceInput type="date" min={tkey()} value={due} onChange={e=>{setDue(e.target.value);setSelected(s=>s.filter(d=>d<=e.target.value))}}/></Field><div style={section}>Which days will you read?</div><Chips options={PRESETS} value={preset} onChange={setPreset}/>{preset==='custom'&&<><MiniCalendar calState={cal} onShift={n=>setCal(c=>{const d=new Date(c.y,c.m+n,1);return {y:d.getFullYear(),m:d.getMonth()}})} readingSet={new Set(selected.map(d=>parseDate(d).getTime()))} dueTime={due?parseDate(due).getTime():null} mode="custom" onSelect={(_,dt)=>setSelected(s=>s.includes(dkey(dt))?s.filter(x=>x!==dkey(dt)):[...s,dkey(dt)].sort())}/><p style={small}>{selected.length} days selected</p></>}</>;
+}
+function Status({book}) {const s=getScheduleStatus(book);return <span style={{fontSize:12,color:s.color,display:'inline-flex',alignItems:'center',gap:5}}>{s.icon==='behind'?<IconStatusBehind size={16}/>:s.icon==='ahead'?<IconStatusAhead size={16}/>:<IconStatusOnTrack size={16}/>} {s.label}</span>}
+function BookCard({book,onClick}) {
+  const pct=Math.round(100*book.pagesRead/book.totalPages), done=isFinished(book), remaining=todayRemaining(book);
+  const next=book.readingDays.find(d=>d>tkey());
+  const caption=done?'Final page reached':book.paused?'Paused':book.dueDate<tkey()?'Past due':book.readingDays.includes(tkey())?(remaining?`${remaining} pages to go`:'Today’s reading done'):next?`Next reading ${fmtShort(parseDate(next))}`:'No upcoming reading days';
+  return <button onClick={onClick} style={{width:'100%',display:'flex',textAlign:'left',background:C.surface,border:`1px solid ${C.border}`,borderRadius:20,overflow:'hidden',boxShadow:C.shadow,marginBottom:12,cursor:'pointer',fontFamily:T.body,color:C.charcoal}}><div style={{width:5,background:spineColorFor(book.id),flexShrink:0}}/><div style={{flex:1,padding:16,minWidth:0}}><div style={{display:'flex',gap:12,alignItems:'center'}}>{book.coverUrl&&<img src={book.coverUrl} alt="" style={{width:44,height:64,objectFit:'cover',borderRadius:5}} onError={e=>e.currentTarget.style.display='none'}/>}<div style={{flex:1,minWidth:0}}><div style={{...heading,fontSize:22,overflowWrap:'anywhere'}}>{book.title}</div>{book.author&&<div style={small}>{book.author}</div>}<div style={{color:C.teal,fontSize:15,fontWeight:600,marginTop:6}}>{caption}</div></div><BookmarkProgress pct={pct} size={24}/></div><div style={{display:'flex',justifyContent:'space-between',gap:8,marginTop:12,flexWrap:'wrap'}}><Status book={book}/><span style={small}>Due {fmtShort(parseDate(book.dueDate))}</span></div><div style={{height:4,background:C.border,borderRadius:8,marginTop:10,overflow:'hidden'}}><div style={{width:`${pct}%`,height:'100%',background:spineColorFor(book.id),transition:'width .5s'}}/></div><div style={{...small,textAlign:'right',marginTop:4}}>{pct}% complete</div></div></button>
+}
+function Shelf({books,onOpen,onAdd}) {
+  const [finishedOpen,setFinishedOpen]=useState(false),[archivedOpen,setArchivedOpen]=useState(false);
+  const active=books.filter(b=>!b.archived&&!isFinished(b)&&!b.paused);
+  const scheduled=active.filter(b=>b.dueDate>=tkey()&&b.readingDays.includes(tkey()));
+  const today=scheduled.filter(b=>todayRemaining(b)>0), met=scheduled.filter(b=>todayRemaining(b)===0);
+  const overdue=active.filter(b=>b.dueDate<tkey());
+  const upcoming=active.filter(b=>!scheduled.includes(b)&&!overdue.includes(b));
+  const total=today.reduce((s,b)=>s+todayRemaining(b),0);
+  const group=(name,arr)=>arr.length>0&&<><div style={section}>{name}</div>{arr.map(b=><BookCard key={b.id} book={b} onClick={()=>onOpen(b.id)}/>)}</>;
+  const collapsed=(name,arr,open,set)=>arr.length>0&&<><button onClick={()=>set(!open)} aria-expanded={open} style={{...linkStyle,width:'100%',textAlign:'left',borderTop:`1px solid ${C.border}`,marginTop:10}}>{name} ({arr.length}) <span style={{float:'right'}}>{open?'−':'+'}</span></button>{open&&arr.map(b=><BookCard key={b.id} book={b} onClick={()=>onOpen(b.id)}/>)}</>;
+  return <div style={shell}><div style={{padding:'24px 20px 0',display:'flex',justifyContent:'space-between',alignItems:'center'}}><div style={{display:'flex',alignItems:'center',gap:9}}><IconLogo size={28}/><span style={{...heading,fontSize:30}}>Pace</span></div><button onClick={onAdd} style={{background:"#2C5F5D",color:'white',border:0,borderRadius:22,padding:'11px 16px',fontWeight:600,cursor:'pointer'}}>+ Add book</button></div><div style={body}><div style={{...small,marginBottom:12}}>{getToday().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</div>{books.length===0?<Card style={{textAlign:'center',padding:'36px 20px'}}><IconLogo size={44}/><div style={{...heading,margin:'16px 0 8px'}}>Your next story is waiting.</div><p style={small}>Add a book and Pace will figure out how many pages to read each day.</p><BtnPrimary onClick={onAdd} style={{marginTop:20}}>Start your first book</BtnPrimary></Card>:<><Card style={{background:"#2C5F5D",color:'white',border:0,padding:'24px 22px'}}><div style={{fontSize:11,textTransform:'uppercase',letterSpacing:'.08em',opacity:.8}}>Today's reading</div><div style={{fontSize:56,fontWeight:600,lineHeight:1.1,marginTop:8}}>{total}</div><div style={{fontFamily:T.heading,fontSize:21,fontStyle:'italic'}}>pages {total?'to go':'left today'}</div><div style={{fontSize:13,marginTop:12,opacity:.9}}>{total?`Across ${today.length} book${today.length===1?'':'s'}`:scheduled.length?'Today’s reading done.':'A little room to breathe.'}</div></Card>{group('Today’s reading',today)}{group('Today’s reading done',met)}{group('Past due',overdue)}{group('Upcoming reading',upcoming)}{group('Paused',books.filter(b=>b.paused&&!b.archived&&!isFinished(b)))}{collapsed('Finished books',books.filter(b=>isFinished(b)&&!b.archived),finishedOpen,setFinishedOpen)}{collapsed('Archived books',books.filter(b=>b.archived),archivedOpen,setArchivedOpen)}</>}</div></div>
+}
+function AddBook({onSave,onBack,draft}) {
+  const [title,setTitle]=useState(draft?.title||''),[author,setAuthor]=useState(draft?.author||''),[coverUrl,setCover]=useState(draft?.coverUrl||null),[pages,setPages]=useState(String(draft?.totalPages||'')),[start,setStart]=useState(String(draft?.startingPage||''));
+  const [due,setDue]=useState(draft?.dueDate||''),[preset,setPreset]=useState(draft?.preset||'daily'),[selected,setSelected]=useState(draft?.readingDays||[]);
+  const [query,setQuery]=useState(''),[results,setResults]=useState([]),[searchState,setSearchState]=useState('idle'),[manual,setManual]=useState(!!draft),[msg,setMsg]=useState(null),[retry,setRetry]=useState(0);
+  useEffect(()=>{
+    if(manual||query.trim().length<2){setResults([]);setSearchState('idle');return;}
+    const controller=new AbortController();
+    setResults([]);setSearchState('loading');
+    const timer=setTimeout(async()=>{
+      try {
+        const proxy=location.protocol==='https:'&&!PREVIEW;
+        const answer=await lookupBooks(query,controller.signal,{preview:PREVIEW,proxy});
+        if(!controller.signal.aborted){setResults(answer.books);setSearchState(answer.status);}
+      } catch {if(!controller.signal.aborted)setSearchState('offline');}
+    },900);
+    return()=>{clearTimeout(timer);controller.abort();};
+  },[query,manual,retry]);
+  const chooseBook=b=>{setTitle(b.title);setAuthor(b.author);setPages(String(b.pages||''));setCover(b.coverUrl);setManual(true);};
+  const openManual=()=>{setTitle(query.trim()||title);setAuthor('');setPages('');setCover(null);setManual(true);};
+  const days=due&&due>=tkey()?buildReadingDays(preset,new Set(selected.map(d=>parseDate(d).getTime())),getToday(),parseDate(due)):[];
+  const p=Number(pages),s=Number(start||0),valid=Number.isInteger(p)&&Number.isInteger(s)&&p>s&&s>=0;
+  const save=()=>{if(!title.trim()||!valid||!days.length){setMsg('Enter a title, valid page counts and at least one reading day.');return;}onSave({title:title.trim(),author:author.trim(),coverUrl,totalPages:p,startingPage:s,dueDate:due,preset,readingDays:days,basePPD:Math.ceil((p-s)/days.length)});};
+  const messages={loading:'Searching for your book…',empty:'No matching books found. Try another title.',offline:'Book search is temporarily unavailable. Try again or add it manually.', 'sample-offline':'Live search is unavailable in this preview. These are sample results only.', 'sample-no-match':'No live matches. These are sample results for testing.'};
+  return <div style={shell}><TopBar title="New book" onBack={onBack}/><div style={body}>
+    <p style={{fontFamily:T.heading,fontSize:19,fontStyle:'italic',color:C.secondary,marginBottom:22}}>Tell us about your book and we'll handle the math.</p>
+    {!manual?<>
+      <Field label="Search for your book"><PaceInput value={query} onChange={e=>{setQuery(e.target.value);setResults([]);setSearchState(e.target.value.trim().length>=2?'loading':'idle')}} placeholder="Type a title…" autoComplete="off"/></Field>
+      {messages[searchState]&&<p role="status" style={{...small,marginBottom:10}}>{messages[searchState]}</p>}
+      {results.map((b,i)=><button key={b.id+'-'+i} onClick={()=>chooseBook(b)} style={{display:'flex',alignItems:'center',gap:12,width:'100%',textAlign:'left',padding:12,background:C.surface,color:C.charcoal,border:`1px solid ${C.border}`,borderRadius:12,marginBottom:6,cursor:'pointer'}}>
+        {b.coverUrl?<img alt="" src={b.coverUrl} style={{width:34,height:48,objectFit:'cover',borderRadius:4}} onError={e=>{e.currentTarget.style.display='none'}}/>:<div style={{width:34,height:48,flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',background:C.paper,borderRadius:4}}><IconLogo size={18}/></div>}
+        <div style={{minWidth:0}}><strong>{b.title}</strong><div style={small}>{[b.author,b.pages?`${b.pages} pages`:'Page count needed'].filter(Boolean).join(' · ')}</div><div style={{...small,fontSize:11,marginTop:3}}>{b.source}</div></div>
+      </button>)}
+      {['offline','sample-offline'].includes(searchState)&&<button style={linkStyle} onClick={()=>setRetry(v=>v+1)}>Try search again</button>}
+      <button style={{...linkStyle,display:'block'}} onClick={openManual}>Add a book manually</button>
+    </>:<>
+      <Card>{coverUrl&&<img alt="Book cover" src={coverUrl} style={{width:48,height:70,objectFit:'cover',borderRadius:5,marginBottom:12}} onError={e=>{e.currentTarget.style.display='none'}}/>}
+      <Field label="Book title"><PaceInput value={title} onChange={e=>setTitle(e.target.value)}/></Field>
+      <Field label="Author (optional)"><PaceInput value={author} onChange={e=>setAuthor(e.target.value)}/></Field>
+      <Field label="Total pages"><PaceInput type="number" min="1" value={pages} onChange={e=>setPages(e.target.value)}/></Field>
+      <p style={{...small,marginTop:-10,marginBottom:12}}>Check the page count against your edition.</p>
+      <Field label="Pages already read (optional)"><PaceInput type="number" min="0" value={start} onChange={e=>setStart(e.target.value)}/></Field>
+      <button style={linkStyle} onClick={()=>{setManual(false);setQuery('')}}>Search for a different book</button></Card>
+      <ScheduleFields {...{due,setDue,preset,setPreset,selected,setSelected}}/>
+      {days.length>0&&valid&&<Card style={{background:C.goldLight,textAlign:'center'}}><div style={small}>Estimated pace</div><div style={{fontSize:44,color:C.teal,fontWeight:600}}>{Math.ceil((p-s)/days.length)}</div><div style={{fontFamily:T.heading,fontSize:19}}>pages per day · {days.length} reading days</div></Card>}
+      <BtnPrimary onClick={save}>See my reading plan →</BtnPrimary>
+    </>}
+    <BtnSecondary onClick={onBack}>Cancel</BtnSecondary></div><AppModal message={msg} onConfirm={()=>setMsg(null)}/></div>
+}
+function Upcoming({book}) {
+  const [expanded,setExpanded]=useState(false);const entries=[];let page=book.pagesRead;
+  const days=book.readingDays.filter(d=>d>=tkey());const horizon=expanded?30:7;
+  for(let i=0;i<horizon;i++){const date=getToday();date.setDate(date.getDate()+i);const d=dkey(date);if(d>book.dueDate||page>=book.totalPages)break;const scheduled=days.includes(d);const remainingDays=days.filter(x=>x>=d).length;const count=scheduled?Math.min(book.totalPages-page,i===0?todayRemaining(book):Math.ceil((book.totalPages-page)/Math.max(1,remainingDays))):0;entries.push({d,count,from:page+1,to:page+count,scheduled});page+=count;}
+  return <Card><div style={heading}>Your reading plan</div><p style={{...small,margin:'4px 0 10px'}}>Estimated targets adapt as you read.</p>{entries.length?entries.map(e=><div key={e.d} style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,padding:'12px 0',borderBottom:`1px solid ${C.border}`}}><div><div style={{fontSize:13,fontWeight:500}}>{e.d===tkey()?'Today':fmtShort(parseDate(e.d))}</div>{e.count>0&&<div style={small}>Pages {e.from}–{e.to}</div>}</div><span style={{...small,color:e.count?C.teal:C.secondary}}>{e.count?`${e.count} pages`:e.scheduled?'Reading done':'Rest day'}</span></div>):<p style={small}>Choose a new finish date to see your upcoming plan.</p>}<button style={linkStyle} onClick={()=>setExpanded(v=>!v)}>{expanded?'Show 7 days':'Show up to 30 days'}</button></Card>
+}
+function Tracker({book,onUpdate,onBack,onDelete}) {
+  const [mode,setMode]=useState(()=>{try{return localStorage.getItem(PREVIEW?'pace_demo_log_mode':'pace_log_mode')==='pages'?'pages':'endpage'}catch{return 'endpage'}}),[val,setVal]=useState(''),[date,setDate]=useState(tkey),[lastToday,setLastToday]=useState(tkey),[msg,setMsg]=useState(null),[notice,setNotice]=useState(''),[undo,setUndo]=useState(null),[editing,setEditing]=useState(false),[confirm,setConfirm]=useState(null);
+  const [total,setTotal]=useState(String(book.totalPages)),[start,setStart]=useState(String(book.startingPage||0)),[due,setDue]=useState(book.dueDate),[preset,setPreset]=useState(book.preset||'daily'),[selected,setSelected]=useState(book.readingDays.filter(d=>d>=tkey()));
+  const today=tkey(),done=isFinished(book),scheduled=book.readingDays.includes(today),overdue=book.dueDate<today,remaining=todayRemaining(book),left=book.totalPages-book.pagesRead,goal=dailyGoal(book),read=book.dailyTotals[today]||0;
+  useEffect(()=>{if(lastToday!==today){setDate(d=>mode==='endpage'||d===lastToday?today:d);setLastToday(today)}},[today,lastToday,mode]);
+  useEffect(()=>{if(!undo)return;const t=setTimeout(()=>setUndo(null),4000);return()=>clearTimeout(t)},[undo]);
+  useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),1800);return()=>clearTimeout(t)},[notice]);
+  const changeMode=m=>{setMode(m);setVal('');if(m==='endpage')setDate(today);try{localStorage.setItem(PREVIEW?'pace_demo_log_mode':'pace_log_mode',m)}catch{}};
+  const log=()=>{const n=Number(val),d=mode==='endpage'?today:date;if(!Number.isInteger(n)||n<=0||!d||d>today||done){setMsg('Enter a valid reading amount and date.');return;}const delta=mode==='endpage'?n-book.pagesRead:Math.min(n,left);if(delta<=0||delta>left){setMsg(`Enter a page between ${book.pagesRead+1} and ${book.totalPages}.`);return;}const e={id:globalThis.crypto?.randomUUID?.()||String(Date.now()),date:d,pages:delta,ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),mode,endPage:mode==='endpage'?n:null};onUpdate(b=>reconcile(b,[...b.log,e]));setVal('');setNotice(d===today&&read<goal&&read+delta>=goal&&scheduled?'Today’s reading done':`+${delta} pages`);};
+  const remove=i=>{const e=book.log[i];onUpdate(b=>reconcile(b,b.log.filter((_,j)=>j!==i)));setUndo({e,i});};
+  const restore=()=>{const {e,i}=undo;if(book.pagesRead+e.pages>book.totalPages){setMsg('This entry would exceed the book’s total pages.');setUndo(null);return;}onUpdate(b=>{const entries=[...b.log];entries.splice(Math.min(i,entries.length),0,e);return reconcile(b,entries)});setUndo(null)};
+  const openEdit=()=>{setTotal(String(book.totalPages));setStart(String(book.startingPage||0));setDue(overdue?'':book.dueDate);setPreset(book.preset||'daily');setSelected(book.readingDays.filter(d=>d>=today));setEditing(true)};
+  const saveEdit=()=>{const t=Number(total),s=Number(start),logged=book.log.reduce((a,e)=>a+e.pages,0);if(!Number.isInteger(t)||!Number.isInteger(s)||s<0||t<1||s>=t||s+logged>t){setMsg('Page counts must be whole numbers and include all existing reading entries.');return;}let next=reconcile(book,book.log,s,t);if(!isFinished(next)){if(!due||due<today){setMsg('Choose a finish date today or later.');return;}const changed=due!==book.dueDate||preset!==book.preset||(preset==='custom'&&selected.join()!==book.readingDays.filter(d=>d>=today).join())||book.paused;if(changed){next=makePlan(next,due,preset,selected);if(!next){setMsg('Select at least one upcoming reading day.');return;}}}onUpdate(next);setEditing(false);setNotice('Book updated')};
+  const pause=()=>setConfirm({message:'Pause this book? Your reading history stays with you. Choose a new plan when you resume.',action:()=>{onUpdate(b=>{const past=b.readingDays.filter(d=>d<today),goalHistory={...b.goalHistory};past.forEach(d=>{if(goalHistory[d]==null)goalHistory[d]=dailyGoal(b,d)});return {...b,paused:true,readingDays:past,goalHistory}});setConfirm(null)}});
+  const pct=Math.round(book.pagesRead/book.totalPages*100);
+  return <div style={shell}><TopBar title={book.title} onBack={onBack} rightAction={<button style={linkStyle} onClick={openEdit}>Edit</button>}/><div style={body}>{book.author&&<p style={{...small,marginBottom:10}}>by {book.author}</p>}{editing&&<Card><div style={heading}>Update book details</div><Field label="Total pages"><PaceInput type="number" value={total} onChange={e=>setTotal(e.target.value)}/></Field><Field label="Starting page"><PaceInput type="number" value={start} onChange={e=>setStart(e.target.value)}/></Field>{!done&&<ScheduleFields {...{due,setDue,preset,setPreset,selected,setSelected}}/>}<BtnPrimary onClick={saveEdit}>Save changes</BtnPrimary><BtnSecondary onClick={()=>setEditing(false)}>Cancel</BtnSecondary></Card>}
+  <Card style={{textAlign:'center',padding:'24px 20px',background:done||scheduled&&!remaining&&!overdue&&!book.paused?C.sageBg:book.paused||!scheduled&&!overdue?C.surface:overdue?C.terraBg:"#2C5F5D",color:!done&&!book.paused&&scheduled&&remaining&&!overdue?'white':C.charcoal,border:0}}>{done?<><div style={{animation:"pageFan 600ms ease-out",overflow:"hidden"}}><BookmarkProgress pct={100} size={42}/></div><div style={{fontFamily:T.heading,fontSize:28,marginTop:8}}>You reached the final page.</div>{book.completedDate&&<p style={small}>Finished {fmtShort(parseDate(book.completedDate))}</p>}</>:book.paused?<><div style={heading}>A little pause.</div><p style={small}>Your progress is right here when you're ready.</p><BtnPrimary onClick={openEdit}>Resume and choose a plan</BtnPrimary></>:overdue?<><div style={{fontSize:12,color:C.terra}}>Past due</div><div style={{fontSize:54,fontWeight:600}}>{left}</div><p style={small}>pages left</p><button style={linkStyle} onClick={openEdit}>Choose a new finish date</button></>:!scheduled?<><div style={heading}>A day to rest.</div><p style={small}>Read a few extra pages if you feel like it.</p></>:<><div style={{fontSize:12,textTransform:'uppercase',letterSpacing:'.06em'}}>{remaining?'Read today’s pages':'Today’s reading done'}</div><div style={{fontSize:64,fontWeight:600,lineHeight:1.2,marginTop:4}}>{remaining}</div><div style={{fontFamily:T.heading,fontSize:21,fontStyle:'italic'}}>pages {remaining?'to go':'left today'}</div><div style={{fontSize:13,marginTop:10}}>{remaining?`p. ${book.pagesRead+1} – ${book.pagesRead+remaining}`:read>goal?`${read-goal} pages ahead — tomorrow’s goal is a little lighter.`:'Exactly on pace. Nice work.'}</div></>}</Card>
+  {!done&&<Card><div style={heading}>Log reading</div><Chips options={[['endpage','Ended on page'],['pages','Pages read']]} value={mode} onChange={changeMode}/>{mode==='pages'&&<Field label="Reading date"><PaceInput type="date" max={today} value={date} onChange={e=>setDate(e.target.value)}/></Field>}<Field label={mode==='pages'?'Pages read':'Where did you stop?'}><PaceInput type="number" min="1" value={val} onChange={e=>setVal(e.target.value)} placeholder={mode==='pages'?'e.g. 20':`Currently on page ${book.pagesRead}`}/></Field><BtnPrimary onClick={log}>Log reading</BtnPrimary>{notice&&<p role="status" style={{...small,color:C.teal,textAlign:'center',marginTop:10,animation:'fadeSlideUp 250ms ease-out'}}>{notice}</p>}</Card>}
+  <Card><div style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',flexWrap:'wrap'}}><Status book={book}/><span style={small}>Due {fmtShort(parseDate(book.dueDate))}</span></div><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginTop:16}}><div><p style={small}>Pages left</p><strong style={{fontSize:28}}>{left}</strong></div><div><p style={small}>Read so far</p><strong style={{fontSize:28,color:C.teal}}>{book.pagesRead}</strong></div></div><div style={{height:5,background:C.border,borderRadius:4,marginTop:12}}><div style={{height:5,borderRadius:4,width:`${pct}%`,background:spineColorFor(book.id),transition:'width .5s'}}/></div><div style={{...small,textAlign:'right',marginTop:5}}>{pct}% complete</div><Divider/><div style={small}>Days of steady reading · {streaks(book).current} in a row</div><div style={{display:'flex',gap:5,marginTop:12}}>{Array.from({length:7},(_,i)=>{const dt=getToday();dt.setDate(dt.getDate()-6+i);const d=dkey(dt),g=historicalGoal(book,d),hit=book.readingDays.includes(d)&&g>0&&(book.dailyTotals[d]||0)>=g;return <div key={d} title={d} style={{flex:1,aspectRatio:'1',borderRadius:'50%',border:`1px solid ${hit||d===today?C.teal:C.border}`,background:hit?"#2C5F5D":C.paper,color:hit?'white':C.secondary,display:'grid',placeItems:'center',fontSize:11}}>{DAYS[dt.getDay()]}</div>})}</div></Card>
+  {!done&&!book.paused&&<Upcoming book={book}/>}
+  <div style={section}>Reading history</div>{book.log.length===0?<p style={small}>No entries yet — log your first pages above.</p>:book.log.map((e,i)=>({e,i})).reverse().map(({e,i})=><div key={e.id||i} style={{display:'flex',alignItems:'center',gap:8,padding:'12px 0',borderBottom:`1px solid ${C.border}`}}><div style={{flex:1,fontSize:14}}>{e.date===today?'Today':fmtShort(parseDate(e.date))}<div style={small}>{e.ts}{e.endPage?` · ended on p.${e.endPage}`:''}</div></div><strong style={{color:C.teal,fontSize:14}}>+{e.pages} pages</strong><button aria-label="Remove this reading entry" style={linkStyle} onClick={()=>remove(i)}>×</button></div>)}
+  <div style={section}>Book options</div>{!done&&!book.paused&&<BtnSecondary onClick={pause}>Pause book</BtnSecondary>}{!done&&book.paused&&<BtnSecondary onClick={openEdit}>Resume book</BtnSecondary>}<BtnSecondary onClick={()=>{onUpdate(b=>({...b,archived:!b.archived}));onBack()}}>{book.archived?'Return to shelf':'Archive book'}</BtnSecondary><button style={{...linkStyle,color:C.terra,width:'100%',marginTop:8}} onClick={onDelete}>Remove book</button>
+  </div>{undo&&<div role="status" style={{position:'fixed',bottom:20,left:'50%',transform:'translateX(-50%)',width:'calc(100% - 40px)',maxWidth:440,padding:14,borderRadius:14,background:C.charcoal,color:C.paper,display:'flex',justifyContent:'space-between',zIndex:150,fontSize:13}}>Removed {undo.e.pages} pages <button style={{...linkStyle,color:C.gold,padding:0}} onClick={restore}>Undo</button></div>}<AppModal message={msg||confirm?.message} cancelLabel={confirm?'Cancel':null} confirmLabel={confirm?'Pause':'OK'} onConfirm={()=>{if(confirm)confirm.action();else setMsg(null)}} onCancel={()=>setConfirm(null)}/></div>
+}
+function exportCalendar(books,time) {
+  const eligible=books.filter(b=>!b.paused&&!b.archived&&!isFinished(b));
+  const days=[...new Set(eligible.flatMap(b=>b.readingDays.filter(d=>d>=tkey())))].sort();
+  if(!days.length)return false;
+  const compact=d=>d.replaceAll('-','');
+  const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Pace//Reading Planner//EN','CALSCALE:GREGORIAN'];
+  for(const d of days){const day=compact(d),hhmm=time.replace(':','');const finish=parseDate(d);finish.setHours(Number(time.slice(0,2)),Number(time.slice(3))+15,0,0);const end=compact(dkey(finish))+'T'+String(finish.getHours()).padStart(2,'0')+String(finish.getMinutes()).padStart(2,'0')+'00';lines.push('BEGIN:VEVENT',`UID:pace-reading-${day}@pace.local`,`DTSTAMP:${stamp}`,`DTSTART:${day}T${hhmm}00`,`DTEND:${end}`,'SUMMARY:Pace - Read today’s pages','DESCRIPTION:Open Pace for your current adaptive reading target.','BEGIN:VALARM','TRIGGER:PT0S','ACTION:DISPLAY','DESCRIPTION:One page at a time.','END:VALARM','END:VEVENT');}
+  lines.push('END:VCALENDAR');const url=URL.createObjectURL(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/calendar'}));const a=document.createElement('a');a.href=url;a.download='pace-reading-reminders.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return true;
+}
+function Stats({books,onImport,dark,onTheme}) {
+  const [reminderTime,setReminderTime]=useState("19:00");
+  const [pending,setPending]=useState(null),[msg,setMsg]=useState(null);
+  const logs=books.flatMap(b=>b.log||[]),done=books.filter(isFinished),totals={};logs.forEach(e=>totals[e.date]=(totals[e.date]||0)+e.pages);
+  const range=n=>Array.from({length:n},(_,i)=>{const d=getToday();d.setDate(d.getDate()-(n-1-i));const key=dkey(d);return {key,day:DAYS[d.getDay()],n:totals[key]||0}});
+  const week=range(7),sum=a=>a.reduce((s,x)=>s+x.n,0),peak=Math.max(1,...week.map(x=>x.n));const month=todayMonth();
+  const stat=(label,value,sub)=><Card style={{padding:14,margin:0}}><div style={small}>{label}</div><div style={{fontSize:28,fontWeight:600,color:C.teal,margin:'6px 0'}}>{value}</div><div style={small}>{sub}</div></Card>;
+  return <div style={shell}><div style={{padding:'24px 20px 0',display:'flex',alignItems:'center',gap:10}}><IconLogo size={24}/><span style={heading}>Reading stats</span></div><div style={body}><Card style={{background:"#2C5F5D",border:0,color:'white'}}><div style={{fontSize:12,opacity:.8}}>Pages read this week</div><div style={{fontSize:54,fontWeight:600,marginTop:8}}>{sum(week)}</div><div style={{fontFamily:T.heading,fontSize:19,fontStyle:'italic'}}>One page at a time.</div></Card><Card><div style={heading}>Reading rhythm</div><p style={{...small,marginBottom:12}}>Last seven days</p><div style={{display:'flex',alignItems:'end',gap:8,height:115}}>{week.map((w,i)=><div key={w.key} style={{flex:1,textAlign:'center',fontSize:10,color:C.secondary}}><div>{w.n}</div><div style={{height:Math.max(3,w.n/peak*80),background:i===6?C.gold:C.teal,borderRadius:5,margin:'4px 0'}}/><div>{w.day}</div></div>)}</div></Card><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}>{stat('Books finished',done.length,'All time')}{stat('Best steady reading',Math.max(0,...books.map(b=>streaks(b).best)),'Scheduled days in a row')}{stat('Average pages/day',Math.round(sum(week)/7),'Last 7 days')}{stat('Average pages/day',Math.round(sum(range(30))/30),'Last 30 days')}{stat('Pages this month',Object.entries(totals).filter(([d])=>d.startsWith(month)).reduce((s,[,n])=>s+n,0),'Logged pages')}{stat('Total pages read',books.reduce((s,b)=>s+b.pagesRead,0),`${logs.length} reading sessions`)}{stat('Finished on time',done.length?`${Math.round(100*done.filter(b=>b.completedDate&&b.completedDate<=b.dueDate).length/done.length)}%`:'—','Of finished books')}{stat('Most productive day',(()=>{const a=Array(7).fill(0);logs.forEach(e=>a[parseDate(e.date).getDay()]+=e.pages);return Math.max(...a)>0?['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][a.indexOf(Math.max(...a))]:'—'})(),'All time')}</div><div style={section}>Finished books</div>{done.length?done.slice().sort((a,b)=>(b.completedDate||'').localeCompare(a.completedDate||'')).map(b=><Card key={b.id} style={{display:'flex',alignItems:'center',gap:12}}>{b.coverUrl&&<img src={b.coverUrl} alt="" style={{width:40,height:58,objectFit:'cover',borderRadius:5}}/>}<div style={{flex:1}}><div style={{...heading,fontSize:20}}>{b.title}</div><p style={small}>{b.totalPages} pages {b.completedDate?`· ${fmtShort(parseDate(b.completedDate))}`:''}</p></div><span style={{...small,color:b.completedDate&&b.completedDate<=b.dueDate?C.sage:C.secondary}}>{b.completedDate?b.completedDate<=b.dueDate?'On time':'After due date':'Date unknown'}</span><BookmarkProgress pct={100} size={20}/></Card>):<p style={small}>Your finished books will find a home here.</p>}<div style={section}>Reading reminders</div><p style={small}>Export upcoming reading days to your calendar with a reminder. Choose a time that works for you. Re-export after changing your reading plan; existing calendar events will not update automatically.</p><Field label="Reminder time"><PaceInput type="time" value={reminderTime} onChange={e=>setReminderTime(e.target.value)}/></Field><BtnSecondary onClick={()=>{if(!reminderTime||!exportCalendar(books,reminderTime))setMsg("Choose a reminder time and add at least one upcoming reading day.")}}>Export calendar reminders (.ics)</BtnSecondary><div style={section}>Appearance</div><BtnSecondary onClick={()=>onTheme(!dark)}>{dark?'Use light appearance':'Use dark appearance'}</BtnSecondary><div style={section}>Your data</div><p style={small}>Pace stores your books on this device. Export a backup before switching phones or clearing your browser.</p><BtnSecondary onClick={()=>exportBooksToFile(books)}>Export backup (.json)</BtnSecondary><label style={{display:'block',textAlign:'center',padding:14,border:`1.5px solid ${C.teal}`,borderRadius:16,marginTop:8,color:C.teal,cursor:'pointer'}}>Import backup<input type="file" accept="application/json,.json" style={{display:'block',width:'100%',marginTop:8,fontSize:12}} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)importBooksFromFile(f,b=>b===null?setMsg('That file is not a valid Pace backup.'):setPending(b))}}/></label></div><AppModal message={pending?`Replace your ${books.length} current books with ${pending.length} books from this backup? Export your current data first if needed.`:msg} confirmLabel={pending?'Replace books':'OK'} cancelLabel={pending?'Cancel':null} onCancel={()=>setPending(null)} onConfirm={()=>{if(pending){onImport(pending);setMsg(`Imported ${pending.length} books.`);setPending(null)}else setMsg(null)}}/></div>
+}
+function todayMonth(){return tkey().slice(0,7)}
 
-// ─── PLAN SCREEN ──────────────────────────────────────────────────────────────
 function PlanScreen({ book, onStart, onBack }) {
   return (
     <div style={{ minHeight:"100vh", background:C.paper, display:"flex", flexDirection:"column" }}>
@@ -923,758 +680,7 @@ function PlanScreen({ book, onStart, onBack }) {
   );
 }
 
-// ─── TRACKER SCREEN ───────────────────────────────────────────────────────────
-function Tracker({ book, onUpdate, onBack, onDelete, colorIdx }) {
-  const [logValue,   setLogValue]   = useState("");
-  const [logDate,    setLogDate]    = useState(toInput(TODAY));
-  const [logMode,    setLogMode]    = useState("pages");
-  const [toast,      setToast]      = useState(null);
-  const [undoToast,  setUndoToast]  = useState(null);
-  const [rippling,   setRippling]   = useState(false);
-  const [justDone,   setJustDone]   = useState(false);
-  const [pulseBadge, setPulseBadge] = useState(false);
-  const [prevLeft,   setPrevLeft]   = useState(null);
-  const [editing,     setEditing]     = useState(false);  // edit book details panel
-  const [editPages,   setEditPages]   = useState("");
-  const [editStart,   setEditStart]   = useState("");
-  const [editDueDate, setEditDueDate] = useState(null);
-  const [editDueCal,  setEditDueCal]  = useState({ y:TODAY.getFullYear(), m:TODAY.getMonth() });
-  const [modalMsg,    setModalMsg]    = useState(null); // replaces alert() for validation messages
 
-  const isOverdue     = !( book.pagesRead >= book.totalPages ) && parseDate(book.dueDate) < TODAY;
-  const canReschedule = ["daily","weekdays","weekends"].includes(book.preset); // custom schedules can't be auto-extended
-
-  const shiftEditDue = d => setEditDueCal(c => { let m=c.m+d,y=c.y; if(m>11){m=0;y++} if(m<0){m=11;y--} return {y,m}; });
-
-  const openEdit = () => {
-    setEditPages(String(book.totalPages));
-    setEditStart(String(book.startingPage || 0));
-    setEditDueDate(parseDate(book.dueDate));
-    setEditDueCal({ y:TODAY.getFullYear(), m:TODAY.getMonth() });
-    setEditing(true);
-  };
-
-  const saveEdit = () => {
-    const newTotal = parseInt(editPages);
-    const newStart = parseInt(editStart) || 0;
-    if (!newTotal || newTotal < 1)  return setModalMsg("Total pages must be at least 1.");
-    if (newStart < 0)               return setModalMsg("Starting page can't be negative.");
-    if (newStart >= newTotal)       return setModalMsg("Starting page must be less than total pages.");
-    if (book.pagesRead > newTotal)  return setModalMsg(`You've already logged ${book.pagesRead} pages — total can't be less than that.`);
-
-    let newDueDate     = book.dueDate;
-    let newReadingDays = book.readingDays;
-
-    // If the due date changed and this book's schedule can be auto-extended,
-    // regenerate the reading days for the new range using the same rule
-    // (every day / weekdays / weekends) the book was originally set up with.
-    if (editDueDate) {
-      const newDueKey = dkey(editDueDate);
-      if (newDueKey !== book.dueDate && canReschedule) {
-        newReadingDays = buildReadingDays(book.preset, new Set(), TODAY, editDueDate);
-        if (!newReadingDays.length) return setModalMsg("No reading days found for that schedule and date — try picking a later date.");
-        newDueDate = newDueKey;
-      }
-    }
-
-    const remaining  = newTotal - (book.pagesRead || 0);
-    const futureDays = newReadingDays.filter(d => parseDate(d) >= TODAY).length;
-    const newBasePPD = Math.ceil(remaining / Math.max(1, futureDays));
-
-    onUpdate({
-      ...book,
-      totalPages:   newTotal,
-      startingPage: newStart,
-      dueDate:      newDueDate,
-      readingDays:  newReadingDays,
-      basePPD:      newBasePPD,
-      // keep title, author, coverUrl, log, dailyTotals untouched
-    });
-    setEditing(false);
-    showToast("Book updated");
-  };
-
-  const left   = Math.max(0, book.totalPages - book.pagesRead);
-  const pct    = Math.round((book.pagesRead / book.totalPages) * 100);
-  const ag     = getAdaptiveGoal(book);
-  const status = getScheduleStatus(book);
-  const streak = calcStreak(book);
-  const done   = book.pagesRead >= book.totalPages;
-  const todayRead      = book.dailyTotals[tkey()] || 0;
-  const todayRemaining = Math.max(0, ag - todayRead);
-  const goalMet        = todayRead >= ag;
-  const goalRecalc     = ag !== book.basePPD && !done;
-  const spineC         = spineColorFor(book.id);
-
-  const showToast = (text) => {
-    const id = Date.now();
-    setToast({ text, id });
-    setTimeout(() => setToast(t => t?.id === id ? null : t), 1800);
-  };
-
-  const showUndoToast = (text, undoFn) => {
-    const id = Date.now();
-    setUndoToast({ text, id, undo: undoFn });
-    setTimeout(() => setUndoToast(t => t?.id === id ? null : t), 4000);
-  };
-
-  const handleLog = () => {
-    const val = parseInt(logValue);
-    if (!val || val < 1) return setModalMsg(logMode === "pages" ? "Enter pages read." : "Enter the page you ended on.");
-    if (!logDate)        return setModalMsg("Pick a date.");
-    if (done)            return setModalMsg("You've already reached the final page.");
-
-    let toLog;
-    if (logMode === "endpage") {
-      if (val <= book.pagesRead) return setModalMsg(`You're already on page ${book.pagesRead}. Enter a page number higher than that.`);
-      if (val > book.totalPages)  return setModalMsg(`This book only has ${book.totalPages} pages.`);
-      toLog = val - book.pagesRead;
-    } else {
-      toLog = Math.min(val, left);
-    }
-
-    const newPagesRead = book.pagesRead + toLog;
-    const isNowDone    = newPagesRead >= book.totalPages;
-    const wasGoalMet   = todayRead >= ag;
-    const willGoalMet  = (todayRead + toLog) >= ag;
-
-    const updated = {
-      ...book,
-      pagesRead: newPagesRead,
-      dailyTotals: { ...book.dailyTotals, [logDate]: (book.dailyTotals[logDate]||0) + toLog },
-      log: [...book.log, {
-        date: logDate, pages: toLog,
-        ts: new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),
-        mode: logMode, endPage: logMode === "endpage" ? val : null,
-      }],
-      ...(isNowDone && !book.completedDate ? { completedDate: tkey() } : {}),
-    };
-
-    // Ripple on button
-    setRippling(true);
-    setTimeout(() => setRippling(false), 600);
-
-    // Toast
-    showToast(isNowDone ? "Final page reached 📖" : `+${toLog} pages`);
-
-    // Completion animation
-    if (isNowDone) setTimeout(() => setJustDone(true), 200);
-
-    // Goal-met pulse (only on crossing threshold)
-    if (!wasGoalMet && willGoalMet && !isNowDone) {
-      setTimeout(() => { setPulseBadge(true); setTimeout(() => setPulseBadge(false), 600); }, 300);
-    }
-
-    onUpdate(updated);
-    setLogValue("");
-  };
-
-  const handleDelete = i => {
-    const e = book.log[i];
-    const withoutEntry = {
-      ...book,
-      pagesRead: Math.max(0, book.pagesRead - e.pages),
-      dailyTotals: { ...book.dailyTotals, [e.date]: Math.max(0,(book.dailyTotals[e.date]||0)-e.pages) },
-      log: book.log.filter((_,idx) => idx !== i)
-    };
-    onUpdate(withoutEntry);
-    // Deleting is instant, but give a few seconds to undo rather than
-    // losing reading history to one accidental tap with no way back.
-    showUndoToast(`Removed +${e.pages} pages`, () => {
-      onUpdate({
-        ...withoutEntry,
-        pagesRead: withoutEntry.pagesRead + e.pages,
-        dailyTotals: { ...withoutEntry.dailyTotals, [e.date]: (withoutEntry.dailyTotals[e.date]||0) + e.pages },
-        log: [...withoutEntry.log.slice(0, i), e, ...withoutEntry.log.slice(i)],
-      });
-    });
-  };
-
-  const dots = Array(7).fill(null).map((_,i) => {
-    const d = new Date(TODAY); d.setDate(d.getDate()-(6-i));
-    const k = dkey(d);
-    const isReadDay = book.readingDays.includes(k);
-    const hit = isReadDay && (book.dailyTotals[k]||0) >= book.basePPD;
-    return { label:DAYS[d.getDay()], hit, isToday:i===6, isReadDay };
-  });
-
-  return (
-    <div style={{ minHeight:"100vh", background:C.paper }}>
-      <TopBar
-        title={book.title}
-        onBack={onBack}
-        rightAction={
-          <div style={{ display:"flex", alignItems:"center", gap:4 }}>
-            {/* Edit button */}
-            <button onClick={openEdit} style={{ background:"none", border:"none", cursor:"pointer", color:C.secondary, padding:6, display:"flex", alignItems:"center" }} aria-label="Edit book">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke={C.secondary} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-              </svg>
-            </button>
-            {/* Delete button */}
-            <button onClick={onDelete} style={{ background:"none", border:"none", cursor:"pointer", color:C.secondary, padding:6, display:"flex", alignItems:"center" }} aria-label="Delete book">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke={C.secondary} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-              </svg>
-            </button>
-          </div>
-        }
-      />
-
-      <div style={{ padding:"16px 20px 80px" }}>
-
-        {/* ── Edit panel (shown when editing=true) ── */}
-        {editing && (
-          <div style={{
-            background:C.surface, border:`1px solid ${C.gold}`,
-            borderRadius:16, padding:"16px 16px 10px", marginBottom:20,
-            animation:"fadeSlideUp 300ms ease-out",
-          }}>
-            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14 }}>
-              <span style={{ fontFamily:T.heading, fontSize:18, color:C.charcoal, fontWeight:500 }}>Update book details</span>
-              <button onClick={() => setEditing(false)} aria-label="Close edit panel" style={{ background:"none", border:"none", cursor:"pointer", color:C.secondary, fontSize:20, lineHeight:1, padding:2 }}>×</button>
-            </div>
-            {/* Cover + author preserved — show as read-only context */}
-            <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:16, padding:"10px 12px", background:C.goldLight, borderRadius:10 }}>
-              {book.coverUrl
-                ? <img src={book.coverUrl} alt={`${book.title} cover`} style={{ width:32, height:46, objectFit:"cover", borderRadius:4, border:`1px solid ${C.gold}`, flexShrink:0 }} />
-                : <IconLogo size={20} />
-              }
-              <div style={{ minWidth:0 }}>
-                <div style={{ fontFamily:T.body, fontSize:13, fontWeight:500, color:C.charcoal, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{book.title}</div>
-                {book.author && <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, marginTop:1 }}>{book.author}</div>}
-                <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, marginTop:1 }}>Cover &amp; author preserved</div>
-              </div>
-            </div>
-            <Label>Total pages</Label>
-            <PaceInput
-              type="number" value={editPages} onChange={e => setEditPages(e.target.value)}
-              placeholder="e.g. 312" min="1"
-            />
-            <Label>Pages already read <span style={{ fontWeight:400, textTransform:"none", fontSize:11, color:C.border }}>(update if needed)</span></Label>
-            <PaceInput
-              type="number" value={editStart} onChange={e => setEditStart(e.target.value)}
-              placeholder="e.g. 0" min="0"
-            />
-
-            {/* Reschedule section — only surfaced when the book is overdue */}
-            {isOverdue && (
-              canReschedule ? (
-                <>
-                  <div style={{ background:C.terraBg, border:`1px solid ${C.terra}`, borderRadius:10, padding:"10px 12px", marginBottom:14, fontFamily:T.body, fontSize:12, color:C.terra }}>
-                    This book's finish date has passed. Pick a new one to get a fresh daily goal.
-                  </div>
-                  <Label>New finish date</Label>
-                  <MiniCalendar calState={editDueCal} onShift={shiftEditDue}
-                    selectedTime={editDueDate ? editDueDate.getTime() : null}
-                    onSelect={(_, dt) => setEditDueDate(dt)} mode="due" />
-                </>
-              ) : (
-                <div style={{ background:C.terraBg, border:`1px solid ${C.terra}`, borderRadius:10, padding:"10px 12px", marginBottom:6, fontFamily:T.body, fontSize:12, color:C.terra, lineHeight:1.5 }}>
-                  This book's finish date has passed. Its custom reading schedule can't be auto-extended here — remove and re-add it with a new finish date if you'd like a fresh plan.
-                </div>
-              )
-            )}
-
-            <BtnPrimary onClick={saveEdit} style={{ marginTop:0 }}>Save changes</BtnPrimary>
-            <BtnSecondary onClick={() => setEditing(false)} style={{ marginTop:8, marginBottom:6 }}>Cancel</BtnSecondary>
-          </div>
-        )}
-
-        {/* Book identity strip */}
-        <div style={{ display:"flex", alignItems:"center", gap:14, marginBottom:20 }}>
-          {book.coverUrl && (
-            <img src={book.coverUrl} alt={`${book.title} cover`}
-              style={{ width:48, height:70, objectFit:"cover", borderRadius:8,
-                border:`1px solid ${C.border}`, flexShrink:0,
-                boxShadow:"0 2px 10px rgba(0,0,0,0.12)" }}
-            />
-          )}
-          <div>
-            <p style={{ fontFamily:T.body, fontSize:13, color:C.secondary, marginBottom:2 }}>
-              {book.totalPages} pages · Due {fmtShort(parseDate(book.dueDate))}
-            </p>
-            {book.author && (
-              <p style={{ fontFamily:T.heading, fontSize:15, color:C.secondary, fontStyle:"italic" }}>
-                by {book.author}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Today's goal hero */}
-        {!done && isOverdue && (
-          <Card style={{ background:C.terraBg, border:`1px solid ${C.terra}`, textAlign:"center", padding:"24px 20px" }}>
-            <div style={{ fontFamily:T.body, fontSize:12, color:C.terra, textTransform:"uppercase", letterSpacing:".08em", marginBottom:10 }}>Past due</div>
-            <div style={{ fontFamily:T.body, fontSize:48, fontWeight:600, color:C.charcoal, lineHeight:1 }}>{left}</div>
-            <div style={{ fontFamily:T.heading, fontSize:18, color:C.secondary, fontStyle:"italic", marginTop:4, marginBottom:12 }}>pages left</div>
-            <div style={{ fontFamily:T.body, fontSize:13, color:C.terra }}>
-              This book's finish date has passed. Tap the pencil above to set a new one.
-            </div>
-          </Card>
-        )}
-        {!done && !isOverdue && (
-          <Card style={{ background: goalMet ? C.sageBg : C.teal, border: goalMet ? `1px solid ${C.sage}` : "none", textAlign:"center", padding:"24px 20px" }}>
-            {goalMet ? (
-              <>
-                <div style={{ fontFamily:T.body, fontSize:12, color:C.sage, textTransform:"uppercase", letterSpacing:".08em", marginBottom:10 }}>Today's reading done</div>
-                <div style={{ fontFamily:T.body, fontSize:48, fontWeight:600, color:C.teal, lineHeight:1 }}>0</div>
-                <div style={{ fontFamily:T.heading, fontSize:18, color:C.secondary, fontStyle:"italic", marginTop:4 }}>pages left today</div>
-                {todayRead > ag
-                  ? <div style={{ fontFamily:T.body, fontSize:13, color:C.sage, marginTop:10 }}>
-                      {todayRead - ag} pages ahead — tomorrow's goal is a little lighter.
-                    </div>
-                  : <div style={{ fontFamily:T.body, fontSize:13, color:C.sage, marginTop:10 }}>
-                      Exactly on pace. Nice work.
-                    </div>
-                }
-              </>
-            ) : (
-              <>
-                <div style={{ fontFamily:T.body, fontSize:12, color:"rgba(255,255,255,.65)", textTransform:"uppercase", letterSpacing:".08em", marginBottom:8 }}>
-                  {todayRead > 0 ? "Still to read today" : "Read today's pages"}
-                </div>
-                <div style={{ fontFamily:T.body, fontSize:64, fontWeight:600, color:"#fff", lineHeight:1 }}>
-                  {todayRead > 0 ? todayRemaining : ag}
-                </div>
-                <div style={{ fontFamily:T.heading, fontSize:18, color:"rgba(255,255,255,.75)", fontStyle:"italic", marginTop:4, marginBottom: todayRead > 0 ? 6 : 16 }}>
-                  pages {todayRead > 0 ? "to go" : "today"}
-                </div>
-                {todayRead > 0 && (
-                  <div style={{ fontFamily:T.body, fontSize:13, color:"rgba(255,255,255,.6)", marginBottom:10 }}>
-                    {todayRead} of {ag} read · up to p.{Math.min(book.totalPages, book.pagesRead)}
-                  </div>
-                )}
-                {todayRead === 0 && book.pagesRead > 0 && (
-                  <div style={{ fontFamily:T.body, fontSize:13, color:"rgba(255,255,255,.7)" }}>
-                    p.{book.pagesRead} → p.{Math.min(book.totalPages, book.pagesRead + ag)}
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
-        )}
-
-        {done && (
-          <div style={{
-            animation: justDone ? "pageFan 600ms ease-out forwards" : "fadeSlideUp 400ms ease-out",
-            overflow:"hidden",   /* prevent any transform overflow on mobile */
-            borderRadius:20,     /* match Card so clip is clean */
-            marginBottom:0,
-          }}>
-            <Card style={{ background:C.sageBg, border:`1px solid ${C.sage}`, textAlign:"center", padding:"24px 20px 20px", marginBottom:0 }}>
-              <div style={{ display:"flex", justifyContent:"center", marginBottom:14 }}>
-                <BookmarkProgress pct={100} size={40} />
-              </div>
-              <div style={{ fontFamily:T.heading, fontSize:24, color:C.charcoal, marginBottom:6, lineHeight:1.2 }}>You reached the final page.</div>
-              <div style={{ fontFamily:T.body, fontSize:13, color:C.secondary, marginBottom: book.completedDate ? 8 : 0 }}>{book.title}</div>
-              {book.completedDate && (
-                <div style={{ fontFamily:T.heading, fontSize:13, color:C.sage, fontStyle:"italic" }}>
-                  Finished {fmtShort(parseDate(book.completedDate))}
-                </div>
-              )}
-            </Card>
-          </div>
-        )}
-
-        {/* Status & streak row */}
-        <div style={{ display:"flex", gap:10, marginTop:12 }}>
-          <div style={{ flex:1, background:C.surface, border:`1px solid ${C.border}`, borderRadius:14, padding:"12px 14px", boxShadow:C.shadow }}>
-            <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".06em", marginBottom:4 }}>Schedule</div>
-            <div style={{ fontFamily:T.body, fontSize:13, color:status.color, display:"flex", alignItems:"center", gap:6, fontWeight:500 }}>
-              {status.icon === "ahead"   && <IconStatusAhead size={16} />}
-              {status.icon === "ontrack" && <IconStatusOnTrack size={16} />}
-              {status.icon === "behind"  && <IconStatusBehind size={16} />}
-              {status.label}
-            </div>
-          </div>
-          {streak > 0 && (
-            <div style={{ flex:1, background:C.goldLight, border:`1px solid ${C.gold}`, borderRadius:14, padding:"12px 14px" }}>
-              <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".06em", marginBottom:4 }}>Steady reading</div>
-              <div style={{ fontFamily:T.body, fontSize:13, color:C.charcoal, fontWeight:500 }}>{streak} day{streak!==1?"s":""} in a row</div>
-            </div>
-          )}
-        </div>
-
-        {/* Pages left */}
-        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginTop:10 }}>
-          <Card style={{ padding:"14px 16px", marginBottom:0 }}>
-            <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".06em", marginBottom:4 }}>Pages left</div>
-            <div key={left} style={{ fontFamily:T.body, fontSize:28, fontWeight:600, color:C.charcoal, animation:"countDown 350ms ease-out" }}>{left}</div>
-            <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary }}>of {book.totalPages}</div>
-          </Card>
-          <Card style={{ padding:"14px 16px", marginBottom:0 }}>
-            <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".06em", marginBottom:4 }}>Read so far</div>
-            <div key={book.pagesRead} style={{ fontFamily:T.body, fontSize:28, fontWeight:600, color:C.teal, animation:"countDown 350ms ease-out" }}>{book.pagesRead}</div>
-            <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary }}>{pct}% complete</div>
-          </Card>
-        </div>
-
-        {/* Progress bar */}
-        <div style={{ height:6, background:C.border, borderRadius:3, marginTop:14, marginBottom:6, overflow:"hidden" }}>
-          <div style={{ height:"100%", width:`${pct}%`, background:spineC, borderRadius:3, transition:"width .6s" }} />
-        </div>
-
-        {goalRecalc && (
-          <div style={{ fontFamily:T.body, fontSize:12, color:ag < book.basePPD ? C.sage : C.terra, background: ag < book.basePPD ? C.sageBg : C.terraBg, border:`1px solid ${ag < book.basePPD ? C.sage : C.terra}`, borderRadius:10, padding:"8px 13px", marginTop:10, marginBottom:2 }}>
-            {ag < book.basePPD ? "You're ahead — goal adjusted down." : "Goal adjusted to keep you on track."}
-          </div>
-        )}
-
-        {/* 7-day dots */}
-        <Divider />
-        <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:10, display:"flex", alignItems:"center", gap:7 }}>
-          <IconHistory size={16} color={C.secondary} /> Days of steady reading
-        </div>
-        <div style={{ display:"flex", gap:6, marginBottom:4 }}>
-          {dots.map((dot,i) => (
-            <div key={i} style={{
-              flex:1, aspectRatio:"1", borderRadius:"50%", display:"flex", alignItems:"center", justifyContent:"center",
-              fontSize:10, fontWeight:500,
-              border:`1.5px solid ${dot.hit ? C.teal : dot.isToday ? C.teal : C.border}`,
-              background: dot.hit ? C.teal : C.paper,
-              color: dot.hit ? "#fff" : dot.isToday ? C.teal : C.secondary,
-            }}>{dot.label}</div>
-          ))}
-        </div>
-
-        {/* Log reading */}
-        <Divider />
-        <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:12 }}>Log reading</div>
-
-        {/* Mode toggle */}
-        <div style={{ display:"flex", background:C.border, borderRadius:12, padding:3, marginBottom:14 }}>
-          {[["pages","Pages read"],["endpage","Ended on page"]].map(([mode, label]) => (
-            <button key={mode} onClick={() => {
-              setLogMode(mode); setLogValue("");
-              // "Ended on page" only makes sense for where you are right now —
-              // backdating it would need to know your page count as of that past
-              // day, which we don't track. Lock it to today to avoid bad math.
-              if (mode === "endpage") setLogDate(tkey());
-            }} style={{
-              flex:1, padding:"9px 0", fontSize:13, fontWeight:500, fontFamily:T.body,
-              border:"none", borderRadius:10, cursor:"pointer", transition:"all .15s",
-              background: logMode === mode ? C.surface : "transparent",
-              color:       logMode === mode ? C.teal    : C.secondary,
-              boxShadow:   logMode === mode ? C.shadow  : "none",
-            }}>{label}</button>
-          ))}
-        </div>
-
-        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr auto", gap:10, alignItems:"end" }}>
-          <div>
-            <Label>Date{logMode === "endpage" && <span style={{fontWeight:400,textTransform:"none",fontSize:10,color:C.border}}> (today only)</span>}</Label>
-            <PaceInput
-              type="date" value={logDate}
-              onChange={e => logMode === "pages" && setLogDate(e.target.value)}
-              max={tkey()} disabled={logMode === "endpage"}
-              style={{ marginBottom:0, opacity: logMode === "endpage" ? 0.55 : 1, cursor: logMode === "endpage" ? "not-allowed" : "text" }}
-            />
-          </div>
-          <div>
-            <Label>{logMode === "pages" ? "Pages read" : "Page number"}</Label>
-            <PaceInput
-              type="number" value={logValue} onChange={e=>setLogValue(e.target.value)} min="1"
-              placeholder={logMode === "pages" ? "e.g. 30" : `e.g. ${book.pagesRead + ag}`}
-              style={{ marginBottom:0 }}
-            />
-          </div>
-          {/* Log button with ripple effect */}
-          <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", marginBottom:0 }}>
-            {rippling && (
-              <span style={{
-                position:"absolute", width:44, height:44, borderRadius:"50%",
-                background:C.teal, opacity:0.3,
-                animation:"ripple 600ms ease-out forwards", pointerEvents:"none"
-              }}/>
-            )}
-            <button onClick={handleLog} style={{
-              padding:"13px 16px", background:C.teal, border:"none", borderRadius:14,
-              color:"#fff", cursor:"pointer", lineHeight:1, boxShadow:C.shadow,
-              display:"flex", alignItems:"center", justifyContent:"center", position:"relative", zIndex:1
-            }}><IconLogReading size={22} color="#fff" /></button>
-            {/* Floating toast */}
-            {toast && (
-              <div key={toast.id} style={{
-                position:"absolute", bottom:"calc(100% + 10px)", left:"50%",
-                transform:"translateX(-50%)",
-                background:C.charcoal, color:"#fff",
-                fontFamily:T.body, fontSize:12, fontWeight:500,
-                padding:"6px 12px", borderRadius:20, whiteSpace:"nowrap",
-                animation:"floatUp 1.8s ease-out forwards", pointerEvents:"none", zIndex:10
-              }}>{toast.text}</div>
-            )}
-          </div>
-        </div>
-
-        {logMode === "endpage" && book.pagesRead > 0 && (
-          <div style={{ fontFamily:T.body, fontSize:12, color:C.secondary, marginTop:6, padding:"6px 0" }}>
-            You're currently on page <strong style={{ color:C.teal }}>{book.pagesRead}</strong>. Enter the page you stopped on.
-          </div>
-        )}
-
-        {/* Today's status */}
-        {todayRead > 0 && !done && (
-          <div style={{
-            fontFamily:T.body, fontSize:13, marginTop:10, padding:"10px 14px", borderRadius:12,
-            background: goalMet ? C.sageBg : C.terraBg,
-            border:`1px solid ${goalMet ? C.sage : C.terra}`,
-            color: goalMet ? C.sage : C.terra,
-            animation: pulseBadge ? "pulseBadge 600ms ease-in-out" : "none",
-            transition: "background 600ms ease, color 600ms ease, border-color 600ms ease",
-          }}>
-            {goalMet
-              ? `Today's goal met — ${todayRead} pages read today.`
-              : `${todayRead} of ${ag} pages today — ${todayRemaining} to go.`}
-          </div>
-        )}
-
-        {/* Log history */}
-        <Divider />
-        <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:10, display:"flex", alignItems:"center", gap:7 }}>
-          <IconHistory size={16} color={C.secondary} /> Reading history
-        </div>
-        {book.log.length === 0
-          ? <div style={{ fontFamily:T.heading, fontSize:16, color:C.secondary, fontStyle:"italic", padding:"8px 0" }}>No entries yet — log your first pages above.</div>
-          : book.log.slice().reverse().map((e,ri) => {
-              const i   = book.log.length-1-ri;
-              const dp  = parseDate(e.date);
-              const lbl = e.date === tkey() ? "Today" : fmtShort(dp);
-              return (
-                <div key={i} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"12px 0", borderBottom:`1px solid ${C.border}` }}>
-                  <div>
-                    <div style={{ fontFamily:T.body, fontSize:14, fontWeight:500, color:C.charcoal }}>{lbl}</div>
-                    <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, marginTop:2 }}>
-                      {e.ts}{e.endPage ? ` · ended on p.${e.endPage}` : ""}
-                    </div>
-                  </div>
-                  <div style={{ display:"flex", alignItems:"center", gap:10 }}>
-                    <span style={{ fontFamily:T.body, fontSize:16, fontWeight:600, color:C.teal }}>+{e.pages} pages</span>
-                    <button onClick={() => handleDelete(i)} aria-label="Remove this log entry" style={{ background:"none", border:"none", color:C.secondary, cursor:"pointer", fontSize:16, padding:"3px 6px" }}>✕</button>
-                  </div>
-                </div>
-              );
-            })}
-      </div>
-
-      {/* Undo toast for deleted log entries */}
-      {undoToast && (
-        <div key={undoToast.id} style={{
-          position:"fixed", bottom:20, left:"50%", transform:"translateX(-50%)",
-          width:"calc(100% - 40px)", maxWidth:440,
-          background:C.charcoal, color:"#fff", borderRadius:14,
-          padding:"12px 16px", display:"flex", alignItems:"center", justifyContent:"space-between", gap:12,
-          boxShadow:C.shadowMd, zIndex:150, fontFamily:T.body,
-          animation:"fadeSlideUp 250ms ease-out",
-        }}>
-          <span style={{ fontSize:13 }}>{undoToast.text}</span>
-          <button onClick={() => { undoToast.undo(); setUndoToast(null); }} style={{ background:"none", border:"none", color:C.gold, fontWeight:600, fontSize:13, cursor:"pointer", flexShrink:0 }}>Undo</button>
-        </div>
-      )}
-
-      <AppModal message={modalMsg} onConfirm={() => setModalMsg(null)} />
-    </div>
-  );
-}
-
-// ─── STATS HELPERS ───────────────────────────────────────────────────────────
-function computeStats(books) {
-  const allLogs = books.flatMap(b => b.log || []);
-
-  // Total pages read across all books
-  const totalPagesRead = books.reduce((s, b) => s + (b.pagesRead || 0), 0);
-
-  // Books completed
-  const completed = books.filter(b => b.pagesRead >= b.totalPages);
-  const completedCount = completed.length;
-
-  // On-time rate
-  const onTime = completed.filter(b => {
-    if (!b.completedDate || !b.dueDate) return false;
-    return b.completedDate <= b.dueDate;
-  }).length;
-  const onTimeRate = completedCount > 0 ? Math.round((onTime / completedCount) * 100) : null;
-
-  // Average pages/day over last 7 and 30 days
-  const dayTotals = {};
-  allLogs.forEach(e => { dayTotals[e.date] = (dayTotals[e.date] || 0) + e.pages; });
-  const avg = (days) => {
-    let total = 0, count = 0;
-    for (let i = 0; i < days; i++) {
-      const d = new Date(TODAY); d.setDate(d.getDate() - i);
-      const k = dkey(d);
-      if (dayTotals[k]) { total += dayTotals[k]; count++; }
-    }
-    return count > 0 ? Math.round(total / days) : 0;
-  };
-  const avg7  = avg(7);
-  const avg30 = avg(30);
-
-  // Best reading day of week
-  const byDow = [0,0,0,0,0,0,0];
-  allLogs.forEach(e => {
-    const d = parseDate(e.date);
-    byDow[d.getDay()] += e.pages;
-  });
-  const bestDow = byDow.indexOf(Math.max(...byDow));
-  const DOW_NAMES = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-  const bestDay = Math.max(...byDow) > 0 ? DOW_NAMES[bestDow] : null;
-
-  // All-time best streak across all books
-  let bestStreak = 0;
-  books.forEach(b => {
-    const s = calcStreak(b);
-    if (s > bestStreak) bestStreak = s;
-  });
-
-  // Total reading sessions
-  const sessions = allLogs.length;
-
-  return { totalPagesRead, completedCount, onTimeRate, avg7, avg30, bestDay, bestStreak, sessions };
-}
-
-// ─── STATS SCREEN ────────────────────────────────────────────────────────────
-function Stats({ books, onImport }) {
-  const s = computeStats(books);
-  const completed = books.filter(b => b.pagesRead >= b.totalPages);
-  const [importMsg, setImportMsg] = useState(null); // feedback after an import attempt
-
-  const handleExport = () => exportBooksToFile(books);
-
-  const handleImportChange = (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // allow re-selecting the same file later
-    if (!file) return;
-    importBooksFromFile(file, (imported) => {
-      if (imported === null) { setImportMsg("That file couldn't be read — make sure it's a Pace backup .json file."); return; }
-      onImport(imported);
-      setImportMsg(`Imported ${imported.length} book${imported.length === 1 ? "" : "s"}.`);
-    });
-  };
-
-  return (
-    <div style={{ minHeight:"100vh", background:C.paper, paddingBottom:80 }}>
-      <div style={{ padding:"24px 20px 0", display:"flex", alignItems:"center", gap:10 }}>
-        <IconLogo size={22} />
-        <span style={{ fontFamily:T.heading, fontSize:24, fontWeight:500, color:C.charcoal }}>Reading stats</span>
-      </div>
-
-      <div style={{ padding:"20px 20px 0" }}>
-        {books.length === 0 ? (
-          <div style={{ textAlign:"center", padding:"3rem 1rem" }}>
-            <div style={{ fontFamily:T.heading, fontSize:22, color:C.secondary, fontStyle:"italic", marginBottom:8 }}>
-              Nothing to show yet.
-            </div>
-            <div style={{ fontFamily:T.body, fontSize:13, color:C.secondary }}>
-              Add a book and start reading to see your stats here.
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Hero stat */}
-            <div style={{ background:C.teal, borderRadius:20, padding:"24px 22px", marginBottom:14, boxShadow:C.shadowMd }}>
-              <div style={{ fontFamily:T.body, fontSize:11, color:"rgba(255,255,255,.6)", textTransform:"uppercase", letterSpacing:".08em", marginBottom:6 }}>Total pages read</div>
-              <div style={{ fontFamily:T.body, fontSize:56, fontWeight:700, color:"#fff", lineHeight:1 }}>{s.totalPagesRead.toLocaleString()}</div>
-              <div style={{ fontFamily:T.heading, fontSize:16, color:"rgba(255,255,255,.65)", fontStyle:"italic", marginTop:6 }}>across {s.sessions} reading session{s.sessions !== 1 ? "s" : ""}</div>
-            </div>
-
-            {/* 2-col stats */}
-            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:10 }}>
-              <StatMini label="Books finished" value={s.completedCount} sub={s.completedCount === 1 ? "book" : "books"} />
-              <StatMini label="Best streak" value={s.bestStreak} sub="days in a row" color={s.bestStreak > 0 ? C.gold : undefined} />
-              <StatMini label="Avg pages/day" value={s.avg7 || "—"} sub="last 7 days" />
-              <StatMini label="Avg pages/day" value={s.avg30 || "—"} sub="last 30 days" />
-            </div>
-
-            {/* On-time rate */}
-            {s.onTimeRate !== null && (
-              <Card style={{ marginBottom:10, padding:"16px 18px" }}>
-                <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:8 }}>Finished on time</div>
-                <div style={{ display:"flex", alignItems:"baseline", gap:8, marginBottom:10 }}>
-                  <span style={{ fontFamily:T.body, fontSize:36, fontWeight:600, color: s.onTimeRate >= 80 ? C.sage : s.onTimeRate >= 50 ? C.gold : C.terra }}>{s.onTimeRate}%</span>
-                  <span style={{ fontFamily:T.body, fontSize:13, color:C.secondary }}>of books completed on time</span>
-                </div>
-                <div style={{ height:6, background:C.border, borderRadius:3, overflow:"hidden" }}>
-                  <div style={{ height:"100%", width:`${s.onTimeRate}%`, background: s.onTimeRate >= 80 ? C.sage : s.onTimeRate >= 50 ? C.gold : C.terra, borderRadius:3, transition:"width 1s ease" }} />
-                </div>
-              </Card>
-            )}
-
-            {/* Best reading day */}
-            {s.bestDay && (
-              <Card style={{ marginBottom:10, padding:"16px 18px" }}>
-                <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:4 }}>Most productive day</div>
-                <div style={{ fontFamily:T.heading, fontSize:28, color:C.charcoal, fontWeight:500 }}>{s.bestDay}</div>
-                <div style={{ fontFamily:T.heading, fontSize:13, color:C.secondary, fontStyle:"italic", marginTop:2 }}>You tend to read most on {s.bestDay}s</div>
-              </Card>
-            )}
-
-            {/* Completed books list */}
-            {completed.length > 0 && (
-              <>
-                <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", margin:"16px 0 10px" }}>Finished books</div>
-                {completed.map((b, i) => {
-                  const spineC = spineColorFor(b.id);
-                  const onTime = b.completedDate && b.dueDate && b.completedDate <= b.dueDate;
-                  return (
-                    <div key={b.id} style={{ display:"flex", alignItems:"center", gap:12, padding:"12px 0", borderBottom: i < completed.length-1 ? `1px solid ${C.border}` : "none" }}>
-                      {b.coverUrl
-                        ? <img src={b.coverUrl} alt={`${b.title} cover`} style={{ width:36, height:52, objectFit:"cover", borderRadius:5, border:`1px solid ${C.border}`, flexShrink:0 }} />
-                        : <div style={{ width:4, alignSelf:"stretch", background:spineC, borderRadius:2, flexShrink:0 }} />
-                      }
-                      <div style={{ flex:1, minWidth:0 }}>
-                        <div style={{ fontFamily:T.heading, fontSize:16, color:C.charcoal, fontWeight:500, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{b.title}</div>
-                        {b.author && <div style={{ fontFamily:T.body, fontSize:12, color:C.secondary, marginTop:1 }}>{b.author}</div>}
-                        <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, marginTop:2 }}>
-                          {b.totalPages} pages {b.completedDate ? `· finished ${fmtShort(parseDate(b.completedDate))}` : ""}
-                        </div>
-                      </div>
-                      <div style={{ fontFamily:T.body, fontSize:11, padding:"4px 10px", borderRadius:12, background: onTime ? C.sageBg : C.terraBg, color: onTime ? C.sage : C.terra, flexShrink:0 }}>
-                        {onTime ? "On time" : "Late"}
-                      </div>
-                    </div>
-                  );
-                })}
-              </>
-            )}
-
-            {/* Data safety net — everything lives only in this browser */}
-            <div style={{ marginTop:28, paddingTop:20, borderTop:`1px solid ${C.border}` }}>
-              <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:10 }}>Your data</div>
-              <p style={{ fontFamily:T.body, fontSize:12, color:C.secondary, lineHeight:1.6, marginBottom:14 }}>
-                Pace keeps everything on this device only. Export a backup before switching phones or clearing your browser, then import it on the new one.
-              </p>
-              <BtnSecondary onClick={handleExport}>Export backup (.json)</BtnSecondary>
-              <label style={{
-                display:"flex", alignItems:"center", justifyContent:"center",
-                width:"100%", padding:"14px", fontSize:15, fontWeight:500, fontFamily:T.body,
-                background:C.surface, color:C.teal, border:`1.5px solid ${C.teal}`,
-                borderRadius:16, cursor:"pointer", marginTop:10, boxSizing:"border-box",
-              }}>
-                Import backup
-                <input type="file" accept="application/json" onChange={handleImportChange} style={{ display:"none" }} />
-              </label>
-            </div>
-          </>
-        )}
-      </div>
-      <AppModal message={importMsg} onConfirm={() => setImportMsg(null)} />
-    </div>
-  );
-}
-
-function StatMini({ label, value, sub, color }) {
-  return (
-    <Card style={{ padding:"14px 16px", marginBottom:0 }}>
-      <div style={{ fontFamily:T.body, fontSize:10, color:C.secondary, textTransform:"uppercase", letterSpacing:".07em", marginBottom:4 }}>{label}</div>
-      <div style={{ fontFamily:T.body, fontSize:28, fontWeight:600, color: color || C.charcoal, lineHeight:1 }}>{value}</div>
-      <div style={{ fontFamily:T.body, fontSize:11, color:C.secondary, marginTop:3 }}>{sub}</div>
-    </Card>
-  );
-}
-
-// ─── BOTTOM NAV ───────────────────────────────────────────────────────────────
 function BottomNav({ tab, onTab }) {
   const tabs = [
     { key:"shelf", icon:<IconShelf size={22} />, label:"Shelf" },
@@ -1709,6 +715,9 @@ function BottomNav({ tab, onTab }) {
 
 // ─── ROOT ─────────────────────────────────────────────────────────────────────
 export default function App() {
+  const [saveError,setSaveError]=useState(false);
+  const [dark,setDark]=useState(()=>{try{return localStorage.getItem(PREVIEW?'pace_demo_theme':'pace_theme')==='dark'}catch{return false}});
+  useEffect(()=>{document.documentElement.dataset.paceDark=String(dark);try{localStorage.setItem(PREVIEW?'pace_demo_theme':'pace_theme',dark?'dark':'light')}catch{}},[dark]);
   const [screen,        setScreen]        = useState("shelf");
   const [tab,           setTab]           = useState("shelf"); // "shelf" | "stats"
   const [books,         setBooks]         = useState(() => loadBooks());
@@ -1716,13 +725,41 @@ export default function App() {
   const [pendingBook,   setPendingBook]   = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false); // replaces window.confirm()
 
-  useEffect(() => saveBooks(books), [books]);
+  useEffect(() => setSaveError(!saveBooks(books)), [books]);
+
+  // Re-render at local midnight, and when iOS resumes a suspended app.
+  // This state only invalidates the UI; it never changes stored books.
+  const [, setTodayKey] = useState(tkey);
+  useEffect(() => {
+    let midnightTimer;
+    const refreshToday = () => {
+      const now = new Date();
+      setTodayKey(dkey(now));
+      const nextMidnight = new Date(now);
+      nextMidnight.setHours(24, 0, 0, 0);
+      clearTimeout(midnightTimer);
+      midnightTimer = setTimeout(refreshToday, nextMidnight.getTime() - now.getTime() + 50);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshToday();
+    };
+    refreshToday();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", refreshToday);
+    window.addEventListener("pageshow", refreshToday);
+    return () => {
+      clearTimeout(midnightTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", refreshToday);
+      window.removeEventListener("pageshow", refreshToday);
+    };
+  }, []);
 
   const curBook  = books.find(b => b.id === curId);
   const colorIdx = books.findIndex(b => b.id === curId);
 
   const handleSaveBook = data => {
-    const book = { ...data, id:"b"+Date.now(), pagesRead:data.startingPage||0, log:[], dailyTotals:{} };
+    const book = { ...data, id:"b"+(globalThis.crypto?.randomUUID?.()||Date.now()), pagesRead:data.startingPage||0, log:[], dailyTotals:{} };
     setPendingBook(book);
     setScreen("plan");
   };
@@ -1734,7 +771,7 @@ export default function App() {
     setScreen("track");
   };
 
-  const handleUpdateBook = updated => setBooks(prev => prev.map(b => b.id===updated.id ? updated : b));
+  const handleUpdateBook = updated => setBooks(prev => prev.map(b => b.id===curId ? (typeof updated==='function'?updated(b):updated) : b));
 
   const handleDeleteBook = () => setConfirmDelete(true);
 
@@ -1746,7 +783,7 @@ export default function App() {
     setConfirmDelete(false);
   };
 
-  const handleImportBooks = (imported) => setBooks(imported);
+  const handleImportBooks = (imported) => {loadFailed=false;setBooks(imported);};
 
   const handleTab = (t) => { setTab(t); setScreen("shelf"); };
 
@@ -1755,14 +792,16 @@ export default function App() {
 
   return (
     <>
+      {saveError&&<div role="alert" style={{padding:12,background:C.terraBg,color:C.charcoal,fontSize:13}}>Pace could not save your data. Export a backup before closing. If an older backup could not load, restore it using Stats.</div>}
+      {PREVIEW&&<div style={{textAlign:"center",background:C.goldLight,color:C.charcoal,padding:8,fontSize:12}}>Pace Design Lab · Sample data only</div>}
       {screen === "shelf" && tab === "shelf" && (
-        <Shelf books={books} onOpen={id=>{setCurId(id);setScreen("track");}} onAdd={()=>setScreen("add")} />
+        <Shelf books={books} onOpen={id=>{setCurId(id);setScreen("track");}} onAdd={()=>{setPendingBook(null);setScreen("add")}} />
       )}
       {screen === "shelf" && tab === "stats" && (
-        <Stats books={books} onImport={handleImportBooks} />
+        <Stats books={books} onImport={handleImportBooks} dark={dark} onTheme={setDark} />
       )}
       {screen === "add" && (
-        <AddBook onSave={handleSaveBook} onBack={()=>setScreen("shelf")} />
+        <AddBook draft={pendingBook} onSave={handleSaveBook} onBack={()=>{setPendingBook(null);setScreen("shelf")}} />
       )}
       {screen === "plan" && pendingBook && (
         <PlanScreen book={pendingBook} onStart={handleStartTracker} onBack={()=>setScreen("add")} />

@@ -38,3 +38,7 @@ Pace is a local-first React 18 + Vite reading planner. This update is not yet de
 ## Book lookup update
 
 Book search now uses Open Library, with Google Books as a fallback. Vercel serves `/api/books` on the same origin to reduce browser cross-origin failures. Optional `GOOGLE_BOOKS_API_KEY` is a server-only environment variable if Google Books requires a key/quota. The standalone and embedded previews attempt public APIs directly, then show explicitly labeled sample catalog results when possible. Preview samples are not used in production. No storage or date format changes. Actual external API access still requires a connected browser/Vercel test.
+
+## iPhone layout patch
+
+Keeps content inside iOS safe areas, uses the dynamic viewport height with a fallback, leaves page scrolling enabled, avoids input-focus auto-zoom, and resets scroll when navigating. Replaces index.html and src/App.jsx only; storage, book search and reading logic are unchanged.

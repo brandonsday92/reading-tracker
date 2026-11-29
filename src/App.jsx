@@ -342,7 +342,7 @@ function TopBar({ title, onBack, rightAction }) {
           </svg>
         </button>
       )}
-      <span style={{ flex:1, fontFamily:T.heading, fontSize:22, fontWeight:500, color:C.charcoal }}>{title}</span>
+      <span style={{ flex:1, minWidth:0, overflowWrap:"anywhere", fontFamily:T.heading, fontSize:22, fontWeight:500, color:C.charcoal }}>{title}</span>
       {rightAction}
     </div>
   );
@@ -355,7 +355,7 @@ function Label({ children }) {
 function PaceInput({ style={}, ...props }) {
   return (
     <input {...props} style={{
-      width:"100%", padding:"13px 15px", fontSize:15, fontFamily:T.body,
+      width:"100%", minWidth:0, maxWidth:"100%", padding:"13px 15px", fontSize:16, fontFamily:T.body,
       border:`1px solid ${C.border}`, borderRadius:14, background:C.surface,
       color:C.charcoal, marginBottom:16, outline:"none",
       boxShadow:"0 1px 4px rgba(44,95,93,0.06)", WebkitAppearance:"none", ...style
@@ -407,11 +407,11 @@ function AppModal({ message, confirmLabel="OK", cancelLabel=null, onConfirm, onC
       width:"100%", maxWidth:480,
       background:"rgba(43,43,43,0.45)",
       display:"flex", alignItems:"center", justifyContent:"center",
-      zIndex:300, padding:24,
+      zIndex:300, padding:"calc(24px + var(--pace-safe-top, 0px)) calc(24px + var(--pace-safe-right, 0px)) calc(24px + var(--pace-safe-bottom, 0px)) calc(24px + var(--pace-safe-left, 0px))", overflowY:"auto",
     }}>
       <div style={{
         background:C.surface, borderRadius:20, padding:"26px 22px", width:"100%", maxWidth:320,
-        boxShadow:C.shadowMd, textAlign:"center", animation:"fadeSlideUp 250ms ease-out",
+        boxShadow:C.shadowMd, textAlign:"center", animation:"fadeSlideUp 250ms ease-out", maxHeight:"100%", overflowY:"auto",
       }}>
         <div style={{ fontFamily:T.heading, fontSize:17, color:C.charcoal, lineHeight:1.5, marginBottom:22 }}>{message}</div>
         <div style={{ display:"flex", gap:10 }}>
@@ -514,7 +514,7 @@ function makePlan(b, due, preset, selected) {
 const small={fontFamily:T.body,fontSize:12,color:C.secondary,lineHeight:1.5};
 const heading={fontFamily:T.heading,fontWeight:500,fontSize:26,color:C.charcoal};
 const section={fontFamily:T.body,fontSize:11,letterSpacing:'.07em',textTransform:'uppercase',color:C.secondary,margin:'22px 0 10px'};
-const shell={minHeight:'100vh',background:C.paper,paddingBottom:90};
+const shell={minHeight:'var(--pace-screen-height, 100vh)',background:C.paper,paddingBottom:90,minWidth:0};
 const body={padding:'20px 20px 0'};
 const linkStyle={background:'transparent',border:0,color:C.teal,fontFamily:T.body,fontSize:13,padding:'10px 0',cursor:'pointer'};
 function Field({label,children}) {return <label style={{display:'block',...small,marginBottom:10}}><span style={{display:'block',...section,margin:'0 0 6px'}}>{label}</span>{children}</label>}
@@ -619,7 +619,7 @@ function Tracker({book,onUpdate,onBack,onDelete}) {
   {!done&&!book.paused&&<Upcoming book={book}/>}
   <div style={section}>Reading history</div>{book.log.length===0?<p style={small}>No entries yet — log your first pages above.</p>:book.log.map((e,i)=>({e,i})).reverse().map(({e,i})=><div key={e.id||i} style={{display:'flex',alignItems:'center',gap:8,padding:'12px 0',borderBottom:`1px solid ${C.border}`}}><div style={{flex:1,fontSize:14}}>{e.date===today?'Today':fmtShort(parseDate(e.date))}<div style={small}>{e.ts}{e.endPage?` · ended on p.${e.endPage}`:''}</div></div><strong style={{color:C.teal,fontSize:14}}>+{e.pages} pages</strong><button aria-label="Remove this reading entry" style={linkStyle} onClick={()=>remove(i)}>×</button></div>)}
   <div style={section}>Book options</div>{!done&&!book.paused&&<BtnSecondary onClick={pause}>Pause book</BtnSecondary>}{!done&&book.paused&&<BtnSecondary onClick={openEdit}>Resume book</BtnSecondary>}<BtnSecondary onClick={()=>{onUpdate(b=>({...b,archived:!b.archived}));onBack()}}>{book.archived?'Return to shelf':'Archive book'}</BtnSecondary><button style={{...linkStyle,color:C.terra,width:'100%',marginTop:8}} onClick={onDelete}>Remove book</button>
-  </div>{undo&&<div role="status" style={{position:'fixed',bottom:20,left:'50%',transform:'translateX(-50%)',width:'calc(100% - 40px)',maxWidth:440,padding:14,borderRadius:14,background:C.charcoal,color:C.paper,display:'flex',justifyContent:'space-between',zIndex:150,fontSize:13}}>Removed {undo.e.pages} pages <button style={{...linkStyle,color:C.gold,padding:0}} onClick={restore}>Undo</button></div>}<AppModal message={msg||confirm?.message} cancelLabel={confirm?'Cancel':null} confirmLabel={confirm?'Pause':'OK'} onConfirm={()=>{if(confirm)confirm.action();else setMsg(null)}} onCancel={()=>setConfirm(null)}/></div>
+  </div>{undo&&<div role="status" style={{position:'fixed',bottom:'calc(20px + var(--pace-safe-bottom, 0px))',left:'50%',transform:'translateX(-50%)',width:'calc(100% - 40px)',maxWidth:440,padding:14,borderRadius:14,background:C.charcoal,color:C.paper,display:'flex',justifyContent:'space-between',zIndex:150,fontSize:13}}>Removed {undo.e.pages} pages <button style={{...linkStyle,color:C.gold,padding:0}} onClick={restore}>Undo</button></div>}<AppModal message={msg||confirm?.message} cancelLabel={confirm?'Cancel':null} confirmLabel={confirm?'Pause':'OK'} onConfirm={()=>{if(confirm)confirm.action();else setMsg(null)}} onCancel={()=>setConfirm(null)}/></div>
 }
 function exportCalendar(books,time) {
   const eligible=books.filter(b=>!b.paused&&!b.archived&&!isFinished(b));
@@ -644,7 +644,7 @@ function todayMonth(){return tkey().slice(0,7)}
 
 function PlanScreen({ book, onStart, onBack }) {
   return (
-    <div style={{ minHeight:"100vh", background:C.paper, display:"flex", flexDirection:"column" }}>
+    <div style={{ minHeight:"var(--pace-screen-height, 100vh)", background:C.paper, display:"flex", flexDirection:"column", minWidth:0 }}>
       <TopBar title="" onBack={onBack} />
       <div style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", padding:"0 28px" }}>
         <IconLogo size={48} />
@@ -672,7 +672,7 @@ function PlanScreen({ book, onStart, onBack }) {
           </div>
         </Card>
       </div>
-      <div style={{ padding:"0 20px 40px" }}>
+      <div style={{ padding:"16px 20px 24px" }}>
         <BtnPrimary onClick={onStart}>Begin tracking</BtnPrimary>
         <BtnSecondary onClick={onBack} style={{ marginTop:10 }}>Adjust plan</BtnSecondary>
       </div>
@@ -692,7 +692,8 @@ function BottomNav({ tab, onTab }) {
       width:"100%", maxWidth:480,
       background:C.surface, borderTop:`1px solid ${C.border}`,
       display:"flex", zIndex:100,
-      paddingBottom:"env(safe-area-inset-bottom, 0px)",
+      paddingBottom:"var(--pace-safe-bottom, 0px)",
+      paddingLeft:"var(--pace-safe-left, 0px)", paddingRight:"var(--pace-safe-right, 0px)",
     }}>
       {tabs.map(t => (
         <button key={t.key} onClick={() => onTab(t.key)} style={{
@@ -786,6 +787,11 @@ export default function App() {
   const handleImportBooks = (imported) => {loadFailed=false;setBooks(imported);};
 
   const handleTab = (t) => { setTab(t); setScreen("shelf"); };
+
+  // Each screen starts at the top, without resetting scroll during logging.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [screen, tab, curId]);
 
   // Screens that show the bottom nav
   const showNav = screen === "shelf";

@@ -565,12 +565,20 @@ function forecast(b, from=tkey(), includeToday=false) {
     const count=Math.max(0,Math.min(left,n)); left-=count;return {d,count};
   });
 }
+function readingCloseOutcome(goal,read,left,futureCount,basePPD) {
+  const short=Math.max(0,Math.min(left,goal-read));
+  const nextPace=futureCount>0?Math.ceil(left/futureCount):null;
+  const met=read>=goal;
+  const onPace=nextPace!==null&&nextPace<=basePPD;
+  return {short,met,onPace,nextPace,celebrate:futureCount>0&&(met||onPace)};
+}
 function closeReading(b,date,strategy) {
   if(isFinished(b)||b.paused||isClosed(b,date)||!b.readingDays.includes(date)||date!==tkey())return b;
   const goal=dailyGoal(b,date),read=b.dailyTotals[date]||0,left=b.totalPages-b.pagesRead;
   const short=Math.max(0,Math.min(left,goal-read));
   let readingDays=[...b.readingDays],dueDate=b.dueDate,catchUp=null,addedDate=null;
   const future=readingDays.filter(d=>d>date);
+  if(readingCloseOutcome(goal,read,left,future.length,b.basePPD).celebrate)strategy='spread';
   if(strategy==='extend') {addedDate=nextReadingDate(b);readingDays.push(addedDate);dueDate=addedDate;}
   if(strategy==='catch'&&future.length)catchUp={date:future[0],target:Math.min(left,Math.ceil((left-short)/future.length)+short),sourceDate:date};
   const goalHistory={...b.goalHistory};
@@ -730,7 +738,20 @@ function Upcoming({book}) {
 function CloseReadingPanel({book,onClose,onCancel}) {
   const today=tkey(), goal=dailyGoal(book),read=book.dailyTotals[today]||0,short=Math.max(0,goal-read),future=book.readingDays.filter(d=>d>today);
   const [strategy,setStrategy]=useState(future.length?'spread':'extend');
-  const chosen=closeReading(book,today,strategy), plan=forecast(chosen),next=plan[0];
+  const outcome=readingCloseOutcome(goal,read,book.totalPages-book.pagesRead,future.length,book.basePPD);
+  const chosen=closeReading(book,today,outcome.celebrate?'spread':strategy), plan=forecast(chosen),next=plan[0];
+  if(outcome.celebrate){
+    const extra=Math.max(0,read-goal);
+    const title=extra?'Great work — beyond today’s goal.':outcome.met?'Good job — goal met.':outcome.nextPace<book.basePPD?'You’re still ahead.':'You’re still on track.';
+    const message=outcome.onPace?(outcome.nextPace<book.basePPD?'You’re ahead of schedule. Keep it up!':'You’re on track. Keep it up!'):'You met today’s goal. Keep that steady pace going.';
+    return <Card style={{border:`1px solid ${C.border}`,animation:'fadeSlideUp 250ms ease-out',textAlign:'center'}}>
+      <div style={{margin:'4px auto 10px'}}><IconStatusAhead size={36}/></div>
+      <div style={heading}>{title}</div><p style={{...small,margin:'8px 0 18px'}}>{message}</p>
+      <div style={{background:C.sageBg,borderRadius:14,padding:16,marginBottom:12}}><div style={small}>PAGES READ TODAY</div><strong style={{fontSize:38,color:C.teal}}>{read}</strong><p style={{...small,margin:'4px 0 0'}}>{extra?`${extra} page${extra===1?'':'s'} beyond today’s goal of ${goal}.`:outcome.met?`Today’s goal: ${goal} pages. Complete.`:`Today’s goal was ${goal} pages. Your finish date is still within reach.`}</p></div>
+      {next&&<div style={{textAlign:'left',padding:'8px 0 14px'}}><div style={small}>NEXT READING DAY · {fmtShort(parseDate(next.d))}</div><div style={{fontSize:24,fontWeight:600,color:C.teal,marginTop:4}}>{next.count} pages</div><p style={{...small,margin:'4px 0 0'}}>Finish date stays the same: {fmtShort(parseDate(book.dueDate))}.</p></div>}
+      <BtnPrimary onClick={()=>onClose('spread')}>Close today’s reading</BtnPrimary><BtnSecondary onClick={onCancel}>Keep reading instead</BtnSecondary>
+    </Card>;
+  }
   const options=future.length?[['spread','Spread it out','Share the remaining pages across your scheduled reading days.'],['catch','Catch up next reading day','Read the extra pages on your next scheduled day, then let Pace adapt.'],['extend','Give yourself more time','Add one reading day and move your finish date.']]:[['extend','Give yourself more time','Add one reading day after your finish date.'],['spread','Close without changing the date','You can choose a new finish date when you are ready.']];
   return <Card style={{border:`1px solid ${C.gold}`,animation:'fadeSlideUp 250ms ease-out'}}><div style={{...heading,textAlign:'center'}}>{read?'Every page counts.':'A fresh start tomorrow.'}</div><p style={{...small,textAlign:'center',margin:'6px 0 16px'}}>{read?'You made progress today. Here’s what your plan could look like.':'Some days don’t go to plan. Let’s make room for the rest.'}</p><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:16}}><div><div style={small}>Pages read today</div><strong style={{fontSize:30,color:C.teal}}>{read}</strong></div><div><div style={small}>Pages to carry forward</div><strong style={{fontSize:30,color:short?C.terra:C.teal}}>{short}</strong></div></div><div style={section}>Find your pace</div>{options.map(([k,title,desc])=><button key={k} aria-pressed={strategy===k} onClick={()=>setStrategy(k)} style={{display:'block',width:'100%',textAlign:'left',marginBottom:8,padding:13,borderRadius:14,border:`${strategy===k?2:1}px solid ${strategy===k?C.teal:C.border}`,background:strategy===k?C.sageBg:C.surface,color:C.charcoal,fontFamily:T.body}}><strong style={{fontSize:14}}>{strategy===k?'✓  ':''}{title}</strong><div style={{...small,marginTop:4}}>{desc}</div></button>)}<div style={{background:C.goldLight,borderRadius:14,padding:16,marginTop:16}}><div style={small}>YOUR ADJUSTED PACE</div>{next?<><div style={{fontSize:34,fontWeight:600,color:C.teal,margin:'6px 0'}}>{goal} → {next.count}</div><p style={small}>pages on {fmtShort(parseDate(next.d))} · {plan.length} reading day{plan.length===1?'':'s'} left</p><p style={{...small,marginTop:4}}>{book.totalPages-book.pagesRead} pages remaining in the book.</p><p style={{...small,marginTop:4}}>{chosen.dueDate===book.dueDate?'Finish date stays the same.':`New finish date: ${fmtShort(parseDate(chosen.dueDate))}.`}</p>{plan.slice(0,5).map(e=><div key={e.d} style={{display:'flex',justifyContent:'space-between',gap:8,borderTop:`1px solid ${C.border}`,padding:'8px 0',fontSize:13}}><span>{fmtShort(parseDate(e.d))}</span><strong>{e.count} pages</strong></div>)}{plan.length>5&&<p style={small}>Plus {plan.length-5} more scheduled reading days.</p>}</>:<p style={{...small,marginTop:8}}>No reading days remain. {book.totalPages-book.pagesRead} pages are still left. You can choose a new finish date later.</p>}</div><BtnPrimary onClick={()=>onClose(strategy)}>Close today’s reading</BtnPrimary><BtnSecondary onClick={onCancel}>Keep reading instead</BtnSecondary></Card>
 }
